@@ -18,6 +18,13 @@ from analyzer.test_case_generator import generate_test_cases
 
 from executor.test_executor import execute_test_cases
 
+from analyzer.response_comparator import analyze_responses
+
+from reporter.report_generator import (
+    generate_report,
+    print_report
+)
+
 
 CONFIG_PATH = Path("config.json")
 DATA_DIR = Path("data")
@@ -116,7 +123,11 @@ async def run_account_session(config, account_name):
     print(f"Collected requests: {len(collector.records)}")
     print(f"Unique requests: {len(records)}")
 
-    return records
+    # Return the authenticated session separately from request records.
+    # Authentication data must not be included in the JSON traffic report.
+    session_data = getattr(collector, "auth_session", None)
+
+    return records, session_data
 
 
 def print_execution_summary(results):
@@ -176,6 +187,9 @@ async def main():
     # Store requests separately for each account.
     account_records = {}
 
+    # Keep each account's authenticated session in memory.
+    account_sessions = {}
+
     # Store all requests together.
     all_network_records = []
 
@@ -188,12 +202,13 @@ async def main():
     # Run one isolated browser session per account.
     for account_name in account_names:
 
-        records = await run_account_session(
+        records, session_data = await run_account_session(
             config,
             account_name
         )
 
         account_records[account_name] = records
+        account_sessions[account_name] = session_data
 
         all_network_records.extend(records)
 
@@ -293,7 +308,8 @@ async def main():
 
     execution_results = await execute_test_cases(
         test_cases,
-        config
+        config,
+        account_sessions
     )
 
     execution_path = (
@@ -320,24 +336,51 @@ async def main():
         f"Execution results saved to: {execution_path}"
     )
 
+    # Analyze execution responses.
+    print()
+    print("=" * 60)
+    print("Starting response analysis")
+    print("=" * 60)
+
+    analysis_result = analyze_responses(
+        test_cases,
+        execution_results
+    )
+
+    # Generate the final report.
+    report = generate_report(analysis_result)
+
+    # Save the BOLA report.
+    report_path = DATA_DIR / "bola_report.json"
+
+    save_json(
+        report_path,
+        report
+    )
+
+    # Display the report on the CLI.
+    print_report(report)
+
+    # Print the final summary.
     print()
     print("=" * 60)
     print("BOLA-scanner finished")
     print("=" * 60)
+
     print(
         f"Total collected requests: "
         f"{len(all_network_records)}"
     )
+
     print(f"Accounts processed: {len(account_names)}")
     print(f"Generated test cases: {len(test_cases)}")
     print(f"Executed test cases: {len(execution_results)}")
+
+    print()
     print(f"Network traffic: {traffic_path}")
     print(f"Identifier analysis: {analysis_path}")
     print(f"Execution results: {execution_path}")
-    print()
-    print(
-        "Response comparison has not been performed yet."
-    )
+    print(f"BOLA report: {report_path}")
 
 
 if __name__ == "__main__":

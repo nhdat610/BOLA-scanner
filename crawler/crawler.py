@@ -8,6 +8,8 @@ from auth.session import (
     wait_for_manual_session,
 )
 
+from auth.auth_manager import capture_authorization_header
+
 
 def normalize_url(url):
     """
@@ -217,7 +219,8 @@ async def crawl(config, collector):
     1. Open a browser.
     2. Let the tester log in and interact manually.
     3. Continue with automatic internal-link crawling.
-    4. Close the account's browser context.
+    4. Capture authentication data for later HTTPX execution.
+    5. Close the account's browser context.
     """
     target_url = config["target_url"]
 
@@ -251,6 +254,21 @@ async def crawl(config, collector):
         )
 
         page = await context.new_page()
+
+        # Capture authentication data from requests sent to the target origin.
+        # The values are kept in memory and are not written to JSON files.
+        captured_headers = {}
+
+        def observe_request(request):
+            authorization = capture_authorization_header(
+                request,
+                target_url
+            )
+
+            if authorization:
+                captured_headers["authorization"] = authorization
+
+        page.on("request", observe_request)
 
         # Attach the collector before navigating to the target.
         collector.attach(page)
@@ -290,6 +308,13 @@ async def crawl(config, collector):
             )
 
             await wait_for_collector(collector)
+
+            # Preserve the authenticated session for the HTTPX execution phase.
+            # Cookies and captured Authorization are held only in memory.
+            collector.auth_session = {
+                "cookies": await context.cookies([target_url]),
+                "captured_headers": captured_headers
+            }
 
             print()
             print(f"Finished session for account: {account_name}")
