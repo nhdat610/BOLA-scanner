@@ -204,7 +204,7 @@ def test_skipped_test_case():
         test_case
     )
 
-    assert result["classification"] == "not_indicated"
+    assert result["classification"] == "not_tested"
 
 
 def test_non_cross_account_access():

@@ -37,8 +37,9 @@ def normalize_record(record):
 
 
 def merge_response(existing, new):
+    # Never replace a captured response with a missing one.
     if new is None:
-        return
+        return existing
 
     if existing is None:
         return new

@@ -255,18 +255,19 @@ async def crawl(config, collector):
 
         page = await context.new_page()
 
-        # Capture authentication data from requests sent to the target origin.
-        # The values are kept in memory and are not written to JSON files.
-        captured_headers = {}
+        # Capture Authorization separately for each explicitly allowed host.
+        # Credentials remain in memory and are never written to traffic JSON.
+        captured_headers = {"authorization_by_host": {}}
 
         def observe_request(request):
             authorization = capture_authorization_header(
                 request,
-                target_url
+                target_url,
+                allowed_hosts
             )
-
             if authorization:
-                captured_headers["authorization"] = authorization
+                hostname = (urlparse(request.url).hostname or "").lower()
+                captured_headers["authorization_by_host"][hostname] = authorization
 
         page.on("request", observe_request)
 
@@ -312,7 +313,7 @@ async def crawl(config, collector):
             # Preserve the authenticated session for the HTTPX execution phase.
             # Cookies and captured Authorization are held only in memory.
             collector.auth_session = {
-                "cookies": await context.cookies([target_url]),
+                "cookies": await context.cookies(),
                 "captured_headers": captured_headers
             }
 

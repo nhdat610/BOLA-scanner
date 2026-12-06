@@ -10,27 +10,11 @@ from urllib.parse import (
 )
 
 
-SENSITIVE_KEYS = {
-    "authorization",
-    "cookie",
-    "token",
-    "password",
-    "secret",
-    "api_key",
-    "session",
-    "email",
-    "phone",
-    "phonenumber",
-    "number",
-    "fullname",
-    "firstname",
-    "lastname"
-}
+from collector.redaction import is_sensitive_key
 
 
 def is_sensitive(key):
-    key = key.lower().replace("-", "_")
-    return any(item in key for item in SENSITIVE_KEYS)
+    return is_sensitive_key(key)
 
 
 def redact_data(data):

@@ -116,7 +116,7 @@ def test_reject_different_origin():
     )
 
     assert not valid
-    assert "target origin" in reason
+    assert "scheme and port" in reason
 
 
 def test_reject_request_body_for_get():
@@ -183,3 +183,16 @@ def test_redact_nested_sensitive_data():
     assert result["id"] == 1
     assert result["user"]["email"] == "[REDACTED]"
     assert result["user"]["name"] == "Test User"
+
+
+def test_allow_different_explicit_api_host():
+    config = {
+        **CONFIG,
+        "allowed_hosts": ["localhost", "api.example.test"],
+    }
+    valid, reason = validate_test_case(
+        make_test_case(url="https://api.example.test/api/users/2"),
+        config,
+    )
+    assert valid
+    assert reason is None
