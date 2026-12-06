@@ -1,4 +1,5 @@
 from urllib.parse import urlsplit
+import re
 
 from auth.providers.cookie import cookie_header
 from auth.providers.bearer import bearer_header
@@ -12,8 +13,10 @@ SENSITIVE_HEADER_NAMES = {
 
 def _same_origin(left, right):
     a, b = urlsplit(left), urlsplit(right)
-    def port(p):
-        return p.port or (443 if p.scheme == "https" else 80)
+
+    def port(parts):
+        return parts.port or (443 if parts.scheme == "https" else 80)
+
     return (
         a.scheme.lower() == b.scheme.lower()
         and (a.hostname or "").lower() == (b.hostname or "").lower()
@@ -36,15 +39,12 @@ class AuthenticationManager:
         config = {**defaults, **account_config}
         headers = {}
 
-        # Cookie authentication: use cookies from this account's BrowserContext.
         cookie_mode = config.get("cookie", "auto")
         if cookie_mode is not False:
             value = cookie_header(cookies, target_url)
             if value:
                 headers["Cookie"] = value
 
-        # Bearer authentication: prefer an explicitly configured env token;
-        # otherwise reuse Authorization observed on an in-scope browser request.
         bearer_env = config.get("bearer_token_env")
         token = None
         if bearer_env:
@@ -55,24 +55,39 @@ class AuthenticationManager:
                     f"Environment variable '{bearer_env}' is not set."
                 )
         elif config.get("capture_authorization", True):
-            token = (captured_headers or {}).get("authorization")
+            captured_headers = captured_headers or {}
+            host = (urlsplit(target_url).hostname or "").lower()
+            by_host = captured_headers.get("authorization_by_host", {})
+            token = by_host.get(host) or captured_headers.get("authorization")
 
-        authorization = bearer_header(token)
+        authorization = None
+        if token:
+            token = str(token).strip()
+            # Preserve an existing authorization scheme such as "Token" or
+            # "Bearer"; otherwise use the conventional Bearer scheme.
+            if re.match(r"^[A-Za-z][A-Za-z0-9_-]*\s+\S+", token):
+                authorization = token
+            else:
+                authorization = bearer_header(token)
         if authorization:
             headers["Authorization"] = authorization
 
-        # Explicit custom headers override automatically collected values.
         headers.update(resolve_header_values(config.get("custom_headers", {})))
         return headers
 
 
-def capture_authorization_header(request, target_url):
-    """Return Authorization only for requests to the exact target origin."""
-    if not _same_origin(request.url, target_url):
-        return None
+def capture_authorization_header(request, target_url=None, allowed_hosts=None):
+    """Capture Authorization only from the target or an explicitly allowed host."""
     try:
-        headers = request.headers
-        value = headers.get("authorization")
-        return value
-    except Exception:
+        parts = urlsplit(request.url)
+        hostname = (parts.hostname or "").lower()
+        allowed = {str(host).lower() for host in (allowed_hosts or [])}
+        target_host = (urlsplit(target_url).hostname or "").lower() if target_url else ""
+        if hostname == target_host:
+            if target_url and not _same_origin(request.url, target_url):
+                return None
+        elif hostname not in allowed:
+            return None
+        return request.headers.get("authorization")
+    except (AttributeError, TypeError, ValueError):
         return None

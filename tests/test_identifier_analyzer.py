@@ -11,7 +11,9 @@ def test_identifier_key():
     assert is_identifier_key("productId")
     assert is_identifier_key("uuid")
 
-    assert not is_identifier_key("username")
+    assert is_identifier_key("username")
+    assert is_identifier_key("slug")
+    assert is_identifier_key("author")
 
 
 def test_endpoint_template():
@@ -96,3 +98,27 @@ def test_ignore_redacted_identifier():
     result = analyze_request(record, "account_a")
 
     assert len(result) == 0
+
+
+def test_slug_path_identifier_and_template():
+    url = "https://api.example.test/api/articles/how-to-learn-python"
+    result = analyze_request({"method": "GET", "url": url}, "account_a")
+    assert get_endpoint_template(url) == "/api/articles/{id}"
+    assert any(item["location"] == "path" and item["value"] == "how-to-learn-python" for item in result)
+
+
+def test_username_path_identifier():
+    url = "https://api.example.test/api/profiles/jane_doe"
+    result = analyze_request({"method": "GET", "url": url}, "account_a")
+    assert any(item["location"] == "path" and item["value"] == "jane_doe" for item in result)
+
+
+def test_extract_identifier_from_response():
+    record = {
+        "method": "GET",
+        "url": "https://api.example.test/api/articles/example-slug",
+        "response": {"status": 200, "body": {"article": {"slug": "example-slug", "author": {"username": "jane"}}}},
+    }
+    result = analyze_request(record, "account_a")
+    response_values = {item["value"] for item in result if item["location"] == "response"}
+    assert {"example-slug", "jane"}.issubset(response_values)

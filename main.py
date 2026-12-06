@@ -151,6 +151,11 @@ def print_execution_summary(results):
         if item["status"] == "error"
     )
 
+    controls = sum(
+        1 for item in results
+        if item.get("controls_run")
+    )
+
     skipped = sum(
         1 for item in results
         if item["status"] == "skipped"
@@ -164,6 +169,7 @@ def print_execution_summary(results):
     print(f"Executed: {executed}")
     print(f"Completed: {completed}")
     print(f"Errors: {errors}")
+    print(f"With control requests: {controls}")
     print(f"Skipped: {skipped}")
 
 
@@ -199,6 +205,12 @@ async def main():
     print(f"Target: {target_url}")
     print(f"Number of accounts: {len(account_names)}")
 
+    if len(account_names) < 2:
+        print(
+            "WARNING: BOLA needs at least two test accounts. With fewer "
+            "than two, no cross-account test can be generated."
+        )
+
     # Run one isolated browser session per account.
     for account_name in account_names:
 
@@ -231,7 +243,10 @@ async def main():
 
     # Analyze identifiers and generate test cases.
     analysis_result = generate_test_cases(
-        account_records
+        account_records,
+        max_per_group=int(
+            config.get("generation", {}).get("max_per_group", 6)
+        )
     )
 
     analysis_path = (
@@ -251,6 +266,7 @@ async def main():
         f"Generated test cases: "
         f"{analysis_result['total_test_cases']}"
     )
+    print(f"Filtered out: {analysis_result['stats']}")
 
     # Parse OpenAPI if configured.
     openapi_config = config.get("openapi", {})
@@ -342,13 +358,22 @@ async def main():
     print("Starting response analysis")
     print("=" * 60)
 
-    analysis_result = analyze_responses(
+    response_analysis = analyze_responses(
         test_cases,
         execution_results
     )
 
-    # Generate the final report.
-    report = generate_report(analysis_result)
+    # Generate the final report (with the overall conclusion).
+    report = generate_report(
+        response_analysis,
+        meta={
+            "accounts": account_names,
+            "allow_mutation": bool(
+                config.get("execution", {}).get("allow_mutation", False)
+            ),
+            "generation_stats": analysis_result["stats"]
+        }
+    )
 
     # Save the BOLA report.
     report_path = DATA_DIR / "bola_report.json"
@@ -374,7 +399,11 @@ async def main():
 
     print(f"Accounts processed: {len(account_names)}")
     print(f"Generated test cases: {len(test_cases)}")
-    print(f"Executed test cases: {len(execution_results)}")
+    print(
+        f"Executed test cases: "
+        f"{sum(1 for item in execution_results if item['executed'])}"
+    )
+    print(f"Conclusion: {report['conclusion']['title']}")
 
     print()
     print(f"Network traffic: {traffic_path}")

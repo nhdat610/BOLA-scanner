@@ -1,265 +1,231 @@
 import re
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qsl
 from uuid import UUID
 
 
+# Field names that commonly identify an object or its owner. Keep this list
+# explicit: fields such as "tag", "title" or arbitrary strings are not IDs.
 IDENTIFIER_KEYS = {
-    "id",
-    "uuid",
-    "identifier",
-    "objectid",
-    "object_id"
+    "id", "uuid", "identifier", "objectid", "object_id",
+    "slug", "username", "userid", "user_id", "useruuid",
+    "account", "accountid", "account_id", "owner", "ownerid",
+    "owner_id", "author", "authorid", "author_id", "profileid",
+    "profile_id", "resourceid", "resource_id", "recordid",
+    "record_id", "orderid", "order_id", "projectid", "project_id",
+    "documentid", "document_id", "commentid", "comment_id",
+    "postid", "post_id", "articleid", "article_id",
+    "createdby", "created_by", "updatedby", "updated_by",
+}
+
+# Resource names used to infer a path parameter. This is a heuristic, not
+# proof that the segment is an authorization-sensitive object identifier.
+RESOURCE_SEGMENTS = {
+    "user", "users", "profile", "profiles", "account", "accounts",
+    "order", "orders", "product", "products", "item", "items",
+    "article", "articles", "post", "posts", "comment", "comments",
+    "project", "projects", "document", "documents", "file", "files",
+    "invoice", "invoices", "payment", "payments", "ticket", "tickets",
+    "message", "messages", "task", "tasks", "team", "teams",
+    "organization", "organizations", "customer", "customers",
+    "address", "addresses", "cart", "carts",
+}
+
+RESERVED_PATH_SEGMENTS = {
+    "api", "v1", "v2", "v3", "login", "logout", "register",
+    "signup", "signin", "refresh", "token", "feed", "favorite",
+    "favorites", "follow", "followers", "following", "comments",
+    "tags", "search", "health", "status", "docs", "openapi",
+    "swagger", "graphql", "me", "current", "new", "create",
 }
 
 
-def is_identifier_key(key):
-    """
-    Check whether a field name may represent an object identifier.
-    """
+def _normalize_key(key):
     if not isinstance(key, str):
+        return ""
+    value = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", key)
+    return value.lower().replace("-", "_")
+
+
+def is_identifier_key(key):
+    normalized = _normalize_key(key)
+    if not normalized:
         return False
-
-    normalized = re.sub(
-        r"(?<=[a-z0-9])(?=[A-Z])",
-        "_",
-        key
-    ).lower()
-
-    normalized = normalized.replace("-", "_")
-
-    if normalized in IDENTIFIER_KEYS:
-        return True
-
-    if normalized.endswith("_id"):
-        return True
-
-    if normalized.endswith("_uuid"):
-        return True
-
-    if normalized.endswith("_identifier"):
-        return True
-
-    return False
+    compact = normalized.replace("_", "")
+    return (
+        normalized in IDENTIFIER_KEYS
+        or compact in IDENTIFIER_KEYS
+        or normalized.endswith("_id")
+        or normalized.endswith("_uuid")
+        or normalized.endswith("_identifier")
+    )
 
 
 def is_identifier_value(value):
-    """
-    Accept non-empty scalar identifier values.
-    """
     if isinstance(value, bool) or value is None:
         return False
-
     if isinstance(value, (int, float)):
         return True
-
     if not isinstance(value, str):
         return False
-
     value = value.strip()
-
     if not value or value == "[REDACTED]":
         return False
-
+    if len(value) > 512:
+        return False
+    # Do not treat serialized objects, URLs, or free-form multi-line text as IDs.
+    if value.startswith(("http://", "https://", "{" , "[")):
+        return False
+    if "\n" in value or "\r" in value:
+        return False
     return True
 
 
 def is_uuid(value):
     if not isinstance(value, str):
         return False
-
     try:
         UUID(value)
         return True
-    except ValueError:
+    except (ValueError, TypeError, AttributeError):
         return False
 
 
-def is_path_identifier(value):
-    """
-    Detect numeric or UUID-like URL path segments.
-    """
-    if value.isdigit():
-        return True
+_VERSION_SEGMENT = re.compile(r"^v\d+(\.\d+)*$", re.IGNORECASE)
 
-    return is_uuid(value)
+# A number after these segments is a counter, not an object identifier.
+_NON_ID_PREVIOUS = {
+    "page", "pages", "p", "offset", "limit", "size", "step", "v", "version",
+}
+
+
+def is_path_identifier(value, previous_segment=None):
+    """Recognize numeric/UUID/opaque IDs and plausible values after resources."""
+    if not isinstance(value, str) or not value:
+        return False
+    previous = (previous_segment or "").lower().replace("-", "_")
+    if _VERSION_SEGMENT.match(value):
+        return False
+    if value.isdigit():
+        return previous not in _NON_ID_PREVIOUS
+    if is_uuid(value):
+        return True
+    candidate = value.lower()
+    if candidate in RESERVED_PATH_SEGMENTS:
+        return False
+    # Slugs/usernames/codes are single path-safe segments. File names and
+    # static assets contain a dot and are rejected here.
+    if not re.fullmatch(r"[A-Za-z0-9_-]{2,128}", value):
+        return False
+    if previous in RESOURCE_SEGMENTS or previous.endswith("s"):
+        return True
+    # Opaque identifiers (ObjectId, vehicle/ticket codes, base62 ...) after a
+    # singular or unknown parent: require letters AND digits to avoid words.
+    return (
+        len(value) >= 6
+        and any(char.isdigit() for char in value)
+        and any(char.isalpha() for char in value)
+    )
 
 
 def get_endpoint_template(url):
-    """
-    Replace numeric and UUID path segments with {id}.
-    """
     parts = urlsplit(url)
     segments = parts.path.split("/")
-
-    normalized_segments = []
-
-    for segment in segments:
-        if is_path_identifier(segment):
-            normalized_segments.append("{id}")
+    normalized = []
+    for index, segment in enumerate(segments):
+        previous = segments[index - 1] if index > 0 else None
+        if is_path_identifier(segment, previous):
+            normalized.append("{id}")
         else:
-            normalized_segments.append(segment)
-
-    path = "/".join(normalized_segments)
-
-    return path or "/"
+            normalized.append(segment)
+    return "/".join(normalized) or "/"
 
 
-def extract_body_identifiers(
-    data,
-    current_path="$",
-    location="body"
-):
-    """
-    Recursively extract identifiers from a JSON object or array.
-
-    The location argument distinguishes request-body identifiers
-    from response-body identifiers.
-    """
+def extract_body_identifiers(data, current_path="$", location="body"):
     results = []
-
     if isinstance(data, dict):
         for key, value in data.items():
             field_path = f"{current_path}.{key}"
-
-            if (
-                is_identifier_key(key)
-                and is_identifier_value(value)
-            ):
+            if is_identifier_key(key) and is_identifier_value(value):
                 results.append({
                     "location": location,
                     "key": key,
                     "field_path": field_path,
-                    "value": value
+                    "value": value,
                 })
-
             if isinstance(value, (dict, list)):
-                results.extend(
-                    extract_body_identifiers(
-                        value,
-                        field_path,
-                        location
-                    )
-                )
-
+                results.extend(extract_body_identifiers(value, field_path, location))
     elif isinstance(data, list):
         for index, value in enumerate(data):
-            results.extend(
-                extract_body_identifiers(
-                    value,
-                    f"{current_path}[{index}]",
-                    location
-                )
-            )
-
+            results.extend(extract_body_identifiers(
+                value, f"{current_path}[{index}]", location
+            ))
     return results
 
 
 def analyze_request(record, account):
-    """
-    Analyze one HTTP record.
-
-    Identifiers are extracted from:
-    1. URL path
-    2. Query parameters
-    3. Request JSON body
-    4. Response JSON body
-    """
     url = record.get("url", "")
     parts = urlsplit(url)
-
     endpoint = get_endpoint_template(url)
-    method = record.get("method", "").upper()
-
+    method = str(record.get("method", "")).upper()
     results = []
 
-    # 1. Extract identifiers from URL path.
     segments = parts.path.split("/")
-
     for index, segment in enumerate(segments):
-        if not is_path_identifier(segment):
-            continue
-
-        results.append({
-            "location": "path",
-            "key": f"path_segment_{index}",
-            "value": segment,
-            "segment_index": index
-        })
-
-    # 2. Extract identifiers from query parameters.
-    for parameter in record.get("query_params", []):
-        key = parameter.get("name")
-        value = parameter.get("value")
-
-        if (
-            is_identifier_key(key)
-            and is_identifier_value(value)
-        ):
+        previous = segments[index - 1] if index > 0 else None
+        if is_path_identifier(segment, previous):
             results.append({
-                "location": "query",
-                "key": key,
-                "value": value
+                "location": "path",
+                "key": "path_segment",
+                "value": segment,
+                "segment_index": index,
             })
 
-    # 3. Extract identifiers from request JSON body.
-    request_body = record.get("request_body")
+    # Prefer the collector's parsed query list, but support records that only
+    # contain a URL. This keeps the analyzer usable with imported traffic too.
+    query_items = record.get("query_params") or [
+        {"name": key, "value": value}
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+    ]
+    for parameter in query_items:
+        key = parameter.get("name")
+        value = parameter.get("value")
+        if (
+            (is_identifier_key(key) or is_uuid(value))
+            and is_identifier_value(value)
+        ):
+            results.append({"location": "query", "key": key, "value": value})
 
-    results.extend(
-        extract_body_identifiers(
-            request_body,
-            location="body"
-        )
-    )
+    results.extend(extract_body_identifiers(record.get("request_body"), location="body"))
 
-    # 4. Extract identifiers from response JSON body.
     response = record.get("response") or {}
-    response_body = response.get("body")
-
-    response_identifiers = extract_body_identifiers(
-        response_body,
-        location="response"
+    response_items = extract_body_identifiers(
+        response.get("body"), location="response"
     )
-
-    for item in response_identifiers:
+    for item in response_items:
         item["response_status"] = response.get("status")
+    results.extend(response_items)
 
-    results.extend(response_identifiers)
-
-    # Add request information to every identifier.
     for item in results:
-        item["account"] = account
-        item["method"] = method
-        item["url"] = url
-        item["endpoint"] = endpoint
-
+        item.update({
+            "account": account,
+            "method": method,
+            "url": url,
+            "endpoint": endpoint,
+        })
     return results
 
 
 def analyze_requests(records, account):
-    """
-    Analyze a collection of HTTP records and remove duplicates.
-    """
     identifiers = []
     seen = set()
-
     for record in records:
-        results = analyze_request(record, account)
-
-        for item in results:
+        for item in analyze_request(record, account):
             key = (
-                item["account"],
-                item["method"],
-                item["endpoint"],
-                item["location"],
-                item["key"],
-                item.get("field_path"),
-                str(item["value"])
+                item["account"], item["method"], item["endpoint"],
+                item["location"], item["key"], item.get("field_path"),
+                str(item["value"]),
             )
-
-            if key in seen:
-                continue
-
-            seen.add(key)
-            identifiers.append(item)
-
+            if key not in seen:
+                seen.add(key)
+                identifiers.append(item)
     return identifiers

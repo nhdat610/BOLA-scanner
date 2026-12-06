@@ -1,14 +1,16 @@
 {
-    "target_url": "http://localhost:8888/", 
+    "target_url": "https://demo.realworld.show",
 
     "scope": {
-        "allowed_domains": [
-            "localhost"
+        "allowed_domains": [          
+            "demo.realworld.show",
+            "api.realworld.show"
         ]
     },
 
     "allowed_hosts": [
-        "localhost"
+        "demo.realworld.show",
+        "api.realworld.show"
     ],
 
     "crawl": {
