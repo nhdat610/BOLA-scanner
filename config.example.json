@@ -1,0 +1,35 @@
+{
+  "target_url": "https://app.example.test",
+  "allowed_hosts": ["app.example.test", "api.example.test"],
+  "crawl": {
+    "max_pages": 30,
+    "max_depth": 2,
+    "timeout_ms": 10000,
+    "network_wait_timeout_ms": 2000,
+    "network_quiet_ms": 500,
+    "network_quiet_timeout_ms": 5000,
+    "max_response_body": 100000,
+    "headless": false,
+    "exclude_patterns": ["/(?:logout|signout)(?:/|$)"]
+  },
+  "auth": {
+    "accounts": {
+      "test_user_a": {},
+      "test_user_b": {"custom_headers": {"X-Api-Key": "${TEST_USER_B_API_KEY}"}}
+    },
+    "defaults": {"cookie": "auto", "capture_authorization": true, "bearer_token_env": null}
+  },
+  "openapi": {"url": null, "file": null, "auto_discover": true},
+  "generation": {"max_per_group": 6},
+  "execution": {
+    "enabled": true,
+    "allow_mutation": false,
+    "allowed_methods": ["GET", "HEAD", "OPTIONS"],
+    "max_requests": 50,
+    "delay_ms": 500,
+    "timeout_ms": 10000,
+    "max_response_body": 100000,
+    "controls": true
+  },
+  "analysis": {"same_data_threshold": 0.8, "partial_data_threshold": 0.5}
+}

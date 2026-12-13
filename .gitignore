@@ -221,3 +221,6 @@ __marimo__/
 
 report/
 data/*.json
+# Scanner outputs and local credentials
+data/**/*.json
+.env.*

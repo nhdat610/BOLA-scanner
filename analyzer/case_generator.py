@@ -1,12 +1,33 @@
+"""Generate cross-account identifier substitution test cases."""
+
 import re
 from copy import deepcopy
-from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from analyzer.identifier_analyzer import analyze_request
+from analyzer.identifier_analyzer import analyze_request, collect_response_values, normalize_key
+from core.config import SAFE_METHODS
 
-
-SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 REQUEST_IDENTIFIER_LOCATIONS = {"path", "query", "body"}
+
+# Words that name a credential in a request body. A state-changing request that
+# submits one (login, registration, password change ...) is not an object
+# access test. This is a property of the request itself, not of any website.
+_CREDENTIAL_WORDS = {"password", "passwd", "pwd", "passcode", "otp", "secret"}
+
+# Response fields that hand out a credential. Used only to rank a request
+# lower; it never removes a test case.
+_CREDENTIAL_RESPONSE_KEYS = {
+    "token",
+    "accesstoken",
+    "refreshtoken",
+    "idtoken",
+    "jwt",
+    "sessionid",
+}
+
+# Ranking adjustments (see _priority).
+_SAFE_METHOD_BONUS = 1
+_AUTH_LIKE_PENALTY = 3
 
 
 def replace_path_identifier(url, index, new_value):
@@ -77,9 +98,7 @@ def replace_identifier(record, identifier, new_value):
             request["url"], identifier.get("segment_index", -1), new_value
         )
     elif location == "query":
-        request["url"] = replace_query_identifier(
-            request["url"], identifier.get("key"), new_value
-        )
+        request["url"] = replace_query_identifier(request["url"], identifier.get("key"), new_value)
     elif location == "body":
         request["body"] = replace_body_identifier(
             request["body"], identifier.get("field_path"), new_value
@@ -93,32 +112,68 @@ def replace_identifier(record, identifier, new_value):
     return request
 
 
-def _is_auth_or_registration_request(record):
-    """Avoid treating login/registration identifiers as object access tests."""
-    from urllib.parse import urlsplit
+def _iter_keys(data):
+    """Yield every key (normalised) of a nested JSON structure."""
+    stack = [data]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            for key, value in current.items():
+                yield normalize_key(key)
+                if isinstance(value, (dict, list)):
+                    stack.append(value)
+        elif isinstance(current, list):
+            stack.extend(item for item in current if isinstance(item, (dict, list)))
 
-    parts = urlsplit(record.get("url", ""))
-    segments = {segment.lower() for segment in parts.path.split("/") if segment}
-    auth_segments = {"auth", "identity", "login", "logout", "register", "signup", "signin", "session", "token", "refresh"}
-    if segments & auth_segments:
-        return True
 
-    method = str(record.get("method", "GET")).upper()
-    body = record.get("request_body")
-    if method == "POST" and isinstance(body, dict):
-        # Common account-creation payloads are not object-level access tests.
-        flattened_keys = set()
-        stack = [body]
-        while stack:
-            current = stack.pop()
-            if isinstance(current, dict):
-                flattened_keys.update(str(key).lower() for key in current)
-                stack.extend(value for value in current.values() if isinstance(value, (dict, list)))
-            elif isinstance(current, list):
-                stack.extend(current)
-        if {"email", "password"}.issubset(flattened_keys) and segments & {"user", "users", "account", "accounts"}:
+def _has_credential_field(body):
+    for key in _iter_keys(body):
+        if key.replace("_", "") in _CREDENTIAL_WORDS:
+            return True
+        if any(part in _CREDENTIAL_WORDS for part in key.split("_")):
             return True
     return False
+
+
+def _is_credential_request(record):
+    """A state-changing request that submits a credential (login, signup,
+    password change). It is excluded from object-level tests.
+
+    The decision depends only on the request itself (method and body), never
+    on the name of a path or a service. Safe methods are never excluded here:
+    they cannot create a session or change an account.
+    """
+    method = str(record.get("method", "GET")).upper()
+    if method in SAFE_METHODS:
+        return False
+    return _has_credential_field(record.get("request_body"))
+
+
+def _is_auth_like(record):
+    """Looks like an authentication exchange; used only to rank it lower."""
+    if _has_credential_field(record.get("request_body")):
+        return True
+    response = record.get("response")
+    body = response.get("body") if isinstance(response, dict) else None
+    if isinstance(body, dict):
+        for key in body:
+            if normalize_key(key).replace("_", "") in _CREDENTIAL_RESPONSE_KEYS:
+                return True
+    return False
+
+
+def _priority(base, method, auth_like):
+    """Execution order hint: stronger identifier evidence first.
+
+    Ordering matters only when max_requests is smaller than the number of
+    generated test cases; nothing is dropped because of it.
+    """
+    score = int(base.get("score") or 0)
+    if method in SAFE_METHODS:
+        score += _SAFE_METHOD_BONUS
+    if auth_like:
+        score -= _AUTH_LIKE_PENALTY
+    return score
 
 
 def _identifier_signature(item):
@@ -149,9 +204,7 @@ def _is_usable_record(record):
         return False
     if response.get("body") is not None:
         return True
-    content_type = str(
-        (response.get("headers") or {}).get("content-type", "")
-    ).lower()
+    content_type = str((response.get("headers") or {}).get("content-type", "")).lower()
     return "json" in content_type
 
 
@@ -179,15 +232,23 @@ def generate_test_cases(account_records, max_per_group=6):
     * the source account has not already requested that URL itself;
     * the request is unique per (source, owner, endpoint, position, value),
       and at most `max_per_group` values are tested per group.
+
+    Test cases are ordered by evidence strength (identifier score), with a
+    round-robin over groups so that no endpoint or account is starved.
     """
     identifiers = {}
     total_request_identifiers = 0
     total_response_identifiers = 0
 
+    # Values the application returned to each account (provenance signal).
+    known_values = {
+        account: collect_response_values(records) for account, records in account_records.items()
+    }
+
     for account, records in account_records.items():
         identifiers[account] = []
         for record in records:
-            for item in analyze_request(record, account):
+            for item in analyze_request(record, account, known_values[account]):
                 item["record"] = record
                 identifiers[account].append(item)
                 if item["location"] == "response":
@@ -202,7 +263,7 @@ def generate_test_cases(account_records, max_per_group=6):
             if item.get("location") not in REQUEST_IDENTIFIER_LOCATIONS:
                 continue
             record = item["record"]
-            if _is_auth_or_registration_request(record):
+            if _is_credential_request(record):
                 continue
             if not _is_usable_record(record):
                 continue
@@ -232,6 +293,7 @@ def generate_test_cases(account_records, max_per_group=6):
         "excluded_capped": 0,
         "excluded_already_requested": 0,
         "excluded_not_replaceable": 0,
+        "excluded_credential_request": 0,
     }
     groups = {}
     seen = set()
@@ -241,7 +303,8 @@ def generate_test_cases(account_records, max_per_group=6):
             if base.get("location") not in REQUEST_IDENTIFIER_LOCATIONS:
                 continue
             record = base["record"]
-            if _is_auth_or_registration_request(record):
+            if _is_credential_request(record):
+                stats["excluded_credential_request"] += 1
                 continue
             if not _is_usable_record(record):
                 continue
@@ -250,6 +313,7 @@ def generate_test_cases(account_records, max_per_group=6):
             endpoint = base["endpoint"]
             signature = _identifier_signature(base)
             key = (method, endpoint, signature)
+            priority = _priority(base, method, _is_auth_like(record))
 
             for value, entry in holders.get(key, {}).items():
                 accounts = entry["accounts"]
@@ -276,38 +340,48 @@ def generate_test_cases(account_records, max_per_group=6):
                     stats["excluded_already_requested"] += 1
                     continue
 
-                bucket = groups.setdefault(group, [])
-                if max_per_group and len(bucket) >= max_per_group:
-                    stats["excluded_capped"] += 1
-                    continue
-                bucket.append({
-                    "source_account": account,
-                    "object_owner_account": owner,
-                    "method": method,
-                    "endpoint": endpoint,
-                    "location": base["location"],
-                    "identifier_key": base["key"],
-                    "field_path": base.get("field_path"),
-                    "original_value": base["value"],
-                    "replacement_value": entry["raw"],
-                    "request": modified,
-                    "shared_values_at_endpoint": shared_per_endpoint.get(key, 0),
-                    "safe_method": method in SAFE_METHODS,
-                    "status": "generated",
-                    "executed": False,
-                })
+                groups.setdefault(group, []).append(
+                    {
+                        "source_account": account,
+                        "object_owner_account": owner,
+                        "method": method,
+                        "endpoint": endpoint,
+                        "location": base["location"],
+                        "identifier_key": base["key"],
+                        "field_path": base.get("field_path"),
+                        "original_value": base["value"],
+                        "replacement_value": entry["raw"],
+                        "request": modified,
+                        "shared_values_at_endpoint": shared_per_endpoint.get(key, 0),
+                        "identifier_signals": base.get("signals", []),
+                        "priority": priority,
+                        "safe_method": method in SAFE_METHODS,
+                        "status": "generated",
+                        "executed": False,
+                    }
+                )
 
-    test_cases = _interleave(groups)
-    for number, case in enumerate(test_cases, start=1):
-        case["id"] = f"TC{number:03d}"
-        # keep "id" first in the JSON output
-        test_cases[number - 1] = {"id": case.pop("id"), **case}
+    # Cap per group AFTER ranking, so the strongest candidates are kept.
+    for bucket in groups.values():
+        bucket.sort(key=lambda case: -case["priority"])  # stable sort
+        if max_per_group and len(bucket) > max_per_group:
+            stats["excluded_capped"] += len(bucket) - max_per_group
+            del bucket[max_per_group:]
+
+    ranked_groups = dict(
+        sorted(
+            groups.items(),
+            key=lambda item: -max(case["priority"] for case in item[1]),
+        )
+    )
+
+    test_cases = [
+        {"id": f"TC{number:03d}", **case}
+        for number, case in enumerate(_interleave(ranked_groups), start=1)
+    ]
 
     public_identifiers = {
-        account: [
-            {key: value for key, value in item.items() if key != "record"}
-            for item in items
-        ]
+        account: [{key: value for key, value in item.items() if key != "record"} for item in items]
         for account, items in identifiers.items()
     }
 

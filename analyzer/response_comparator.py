@@ -1,15 +1,15 @@
+"""Compare cross-account responses with control responses and classify each test case."""
+
 import json
 from collections import Counter
 
-
-SUCCESS_STATUS_CODES = set(range(200, 300))
+from core.config import DEFAULTS
+from core.redaction import REDACTED
 
 
 def is_success_status(status):
-    """
-    Check whether an HTTP status code indicates success.
-    """
-    return status in SUCCESS_STATUS_CODES
+    """Check whether an HTTP status code indicates success."""
+    return isinstance(status, int) and 200 <= status < 300
 
 
 def flatten_json(data, current_path="$"):
@@ -22,17 +22,13 @@ def flatten_json(data, current_path="$"):
         for key, value in data.items():
             path = f"{current_path}.{key}"
 
-            result.update(
-                flatten_json(value, path)
-            )
+            result.update(flatten_json(value, path))
 
     elif isinstance(data, list):
         for index, value in enumerate(data):
             path = f"{current_path}[{index}]"
 
-            result.update(
-                flatten_json(value, path)
-            )
+            result.update(flatten_json(value, path))
 
     else:
         result[current_path] = data
@@ -52,17 +48,13 @@ def get_json_structure(data, current_path="$"):
         for key, value in data.items():
             path = f"{current_path}.{key}"
 
-            structure.update(
-                get_json_structure(value, path)
-            )
+            structure.update(get_json_structure(value, path))
 
     elif isinstance(data, list):
         structure[current_path] = "array"
 
         if data:
-            structure.update(
-                get_json_structure(data[0], f"{current_path}[]")
-            )
+            structure.update(get_json_structure(data[0], f"{current_path}[]"))
 
     elif data is None:
         structure[current_path] = "null"
@@ -84,11 +76,7 @@ def compare_structure(body_a, body_b):
     Compare the structure of two JSON response bodies.
     """
     if body_a is None or body_b is None:
-        return {
-            "comparable": False,
-            "same_structure": None,
-            "different_paths": []
-        }
+        return {"comparable": False, "same_structure": None, "different_paths": []}
 
     structure_a = get_json_structure(body_a)
     structure_b = get_json_structure(body_b)
@@ -104,7 +92,7 @@ def compare_structure(body_a, body_b):
     return {
         "comparable": True,
         "same_structure": len(different_paths) == 0,
-        "different_paths": different_paths
+        "different_paths": different_paths,
     }
 
 
@@ -126,48 +114,17 @@ def find_identifier_in_response(body, expected_value):
     return matches
 
 
-def find_counterpart(test_case, execution_results, test_cases):
-    """
-    Find the reciprocal cross-account test case.
-
-    Example:
-    A accesses B's object.
-    B accesses A's object.
-    """
-    for other_result in execution_results:
-
-        if other_result.get("test_case_id") == test_case.get("id"):
-            continue
-
-        other_case = test_cases.get(
-            other_result.get("test_case_id")
-        )
-
-        if other_case is None:
-            continue
-
-        if (
-            other_case.get("endpoint") == test_case.get("endpoint")
-            and other_case.get("method") == test_case.get("method")
-            and other_case.get("source_account")
-                == test_case.get("object_owner_account")
-            and other_case.get("object_owner_account")
-                == test_case.get("source_account")
-            and other_case.get("location") == test_case.get("location")
-            and other_case.get("identifier_key") == test_case.get("identifier_key")
-            and other_case.get("field_path") == test_case.get("field_path")
-        ):
-            return other_case, other_result
-
-    return None, None
-
-
-SAME_DATA_THRESHOLD = 0.8
-PARTIAL_DATA_THRESHOLD = 0.5
-
 _ERROR_STATUS_WORDS = {
-    "error", "fail", "failed", "failure", "forbidden", "denied",
-    "unauthorized", "unauthorised", "not_found", "notfound",
+    "error",
+    "fail",
+    "failed",
+    "failure",
+    "forbidden",
+    "denied",
+    "unauthorized",
+    "unauthorised",
+    "not_found",
+    "notfound",
 }
 
 
@@ -192,7 +149,11 @@ def looks_like_error_body(body):
 
 
 def body_similarity(body_a, body_b):
-    """Share of identical (path, value) pairs between two JSON bodies."""
+    """Share of identical (path, value) pairs between two JSON bodies.
+
+    Redacted values carry no information (two different users both have a redacted
+    e-mail), so they are left out of the comparison instead of counting as a match.
+    """
     if not isinstance(body_a, (dict, list)) or not isinstance(body_b, (dict, list)):
         return None
 
@@ -201,33 +162,32 @@ def body_similarity(body_a, body_b):
 
     if not flat_a and not flat_b:
         return 1.0 if body_a == body_b else None
-
     if not flat_a or not flat_b:
         return 0.0
 
-    same = sum(
-        1 for path, value in flat_a.items()
-        if path in flat_b and flat_b[path] == value
-    )
+    flat_a = {path: value for path, value in flat_a.items() if value != REDACTED}
+    flat_b = {path: value for path, value in flat_b.items() if value != REDACTED}
+    if not flat_a or not flat_b:
+        return None
 
+    same = sum(1 for path, value in flat_a.items() if path in flat_b and flat_b[path] == value)
     return round(same / max(len(flat_a), len(flat_b)), 3)
 
 
 def response_similarity(response_a, response_b):
-    """Similarity of two responses: JSON content first, body hash otherwise."""
-    similarity = body_similarity(
-        response_a.get("body"), response_b.get("body")
-    )
-
-    if similarity is not None:
-        return similarity
-
+    """Similarity of two responses: identical raw body, then JSON content, then body hash."""
     hash_a = response_a.get("body_sha256")
     hash_b = response_b.get("body_sha256")
 
-    if hash_a and hash_b:
-        return 1.0 if hash_a == hash_b else 0.0
+    if hash_a and hash_a == hash_b:
+        return 1.0
 
+    similarity = body_similarity(response_a.get("body"), response_b.get("body"))
+    if similarity is not None:
+        return similarity
+
+    if hash_a and hash_b:
+        return 0.0
     return None
 
 
@@ -248,7 +208,7 @@ def _snippet(body, limit=300):
     return text if len(text) <= limit else text[:limit] + "..."
 
 
-def _classify(execution_result, test_case, identifier_found):
+def _classify(execution_result, test_case, identifier_found, same_threshold, partial_threshold):
     """Return (classification, confidence, reason, details)."""
     response = execution_result.get("response") or {}
     status = response.get("status")
@@ -267,65 +227,67 @@ def _classify(execution_result, test_case, identifier_found):
 
     if not execution_result.get("executed"):
         return (
-            "not_tested", None,
+            "not_tested",
+            None,
             execution_result.get("reason") or "Test case was not executed.",
-            details
+            details,
         )
 
     if execution_result.get("status") != "completed":
-        return (
-            "needs_review", None,
-            "Test execution did not complete successfully.",
-            details
-        )
+        return ("needs_review", None, "Test execution did not complete successfully.", details)
 
     source = test_case.get("source_account")
     owner_account = test_case.get("object_owner_account")
 
     if source is None or owner_account is None or source == owner_account:
         return (
-            "not_indicated", None,
+            "not_indicated",
+            None,
             "The test case does not represent cross-account access.",
-            details
+            details,
         )
 
     if controls and status == 401 and (owner or {}).get("status") == 401:
         return (
-            "needs_review", None,
+            "needs_review",
+            None,
             "Both accounts received 401: the captured session looks invalid.",
-            details
+            details,
         )
 
     if not is_success_status(status):
         return (
-            "not_indicated", None,
+            "not_indicated",
+            None,
             f"Access was refused or the object was not found (HTTP {status}).",
-            details
+            details,
         )
 
     if looks_like_error_body(body):
         return (
-            "not_indicated", None,
-            "HTTP success status, but the body reports an error "
-            "(soft denial).",
-            details
+            "not_indicated",
+            None,
+            "HTTP success status, but the body reports an error (soft denial).",
+            details,
         )
 
     if not controls:
         # No control data (for example unsafe method): weakest rule only.
         if identifier_found:
             return (
-                "potential_bola", "low",
+                "potential_bola",
+                "low",
                 "A successful cross-account request returned the requested "
                 "identifier; no control requests were available to confirm.",
-                details
+                details,
             )
 
         return (
-            "needs_review", None,
+            "needs_review",
+            None,
             "The cross-account request succeeded, but the expected object "
             "identifier was not found in the response.",
-            details
+            details,
         )
 
     # Control 1: public resource (readable without credentials).
@@ -333,60 +295,57 @@ def _classify(execution_result, test_case, identifier_found):
         similarity = response_similarity(response, anonymous)
         details["anonymous_similarity"] = similarity
 
-        if similarity is not None and similarity >= SAME_DATA_THRESHOLD:
+        if similarity is not None and similarity >= same_threshold:
             return (
-                "not_indicated", None,
+                "not_indicated",
+                None,
                 "The same data is returned without authentication: the "
                 "object is public, not protected.",
-                details
+                details,
             )
 
     # Control 2: does the response contain the owner's data?
     if not is_real_success(owner):
         return (
-            "needs_review", None,
+            "needs_review",
+            None,
             "The owner's own request did not succeed, so the response "
             "cannot be compared with the owner's data.",
-            details
+            details,
         )
 
     similarity = response_similarity(response, owner)
     details["owner_similarity"] = similarity
 
-    if similarity is not None and similarity >= SAME_DATA_THRESHOLD:
+    if similarity is not None and similarity >= same_threshold:
         return (
-            "potential_bola", "high",
+            "potential_bola",
+            "high",
             "A cross-account request returned the same data as the "
             "owner's own request, and the object is not public.",
-            details
+            details,
         )
 
-    if (
-        identifier_found
-        and similarity is not None
-        and similarity >= PARTIAL_DATA_THRESHOLD
-    ):
+    if identifier_found and similarity is not None and similarity >= partial_threshold:
         return (
-            "potential_bola", "medium",
+            "potential_bola",
+            "medium",
             "A cross-account request returned largely the owner's data "
             "including the requested identifier, and the object is not "
             "public.",
-            details
+            details,
         )
 
     return (
-        "needs_review", None,
+        "needs_review",
+        None,
         "The cross-account request succeeded but the response differs from "
         "the owner's data (possibly a filtered view); verify manually.",
-        details
+        details,
     )
 
 
-def analyze_execution_result(
-    execution_result,
-    test_case,
-    counterpart_result=None
-):
+def analyze_execution_result(execution_result, test_case, thresholds=None):
     """
     Analyze one executed test case and its response.
 
@@ -409,13 +368,16 @@ def analyze_execution_result(
     identifier_paths = find_identifier_in_response(body, expected_identifier)
     identifier_found = bool(identifier_paths)
 
+    thresholds = {**DEFAULTS["analysis"], **(thresholds or {})}
     classification, confidence, reason, details = _classify(
-        execution_result, test_case, identifier_found
+        execution_result,
+        test_case,
+        identifier_found,
+        float(thresholds["same_data_threshold"]),
+        float(thresholds["partial_data_threshold"]),
     )
 
-    if classification == "potential_bola" and test_case.get(
-        "shared_values_at_endpoint"
-    ):
+    if classification == "potential_bola" and test_case.get("shared_values_at_endpoint"):
         classification = "needs_review"
         confidence = None
         reason = (
@@ -424,16 +386,9 @@ def analyze_execution_result(
             "ownership manually. " + reason
         )
 
-    owner_response = (
-        execution_result.get("owner_response")
-        or (counterpart_result or {}).get("response")
-        or {}
-    )
+    owner_response = execution_result.get("owner_response") or {}
 
-    structure = (
-        compare_structure(body, owner_response.get("body"))
-        if owner_response else None
-    )
+    structure = compare_structure(body, owner_response.get("body")) if owner_response else None
 
     evidence = {
         "cross_account_access": (
@@ -473,11 +428,11 @@ def analyze_execution_result(
         "classification": classification,
         "confidence": confidence,
         "reason": reason,
-        "evidence": evidence
+        "evidence": evidence,
     }
 
 
-def analyze_responses(test_cases, execution_results):
+def analyze_responses(test_cases, execution_results, thresholds=None):
     """
     Analyze all execution results and generate BOLA findings.
     """
@@ -491,9 +446,7 @@ def analyze_responses(test_cases, execution_results):
         if test_case is None:
             continue
 
-        results.append(
-            analyze_execution_result(execution_result, test_case)
-        )
+        results.append(analyze_execution_result(execution_result, test_case, thresholds))
 
     summary = Counter(item["classification"] for item in results)
 
@@ -504,5 +457,5 @@ def analyze_responses(test_cases, execution_results):
         "needs_review": summary["needs_review"],
         "not_indicated": summary["not_indicated"],
         "not_tested": summary["not_tested"],
-        "results": results
+        "results": results,
     }

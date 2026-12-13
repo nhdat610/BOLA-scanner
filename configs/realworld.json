@@ -1,0 +1,10 @@
+{
+  "target_url": "https://demo.realworld.show",
+  "allowed_hosts": ["demo.realworld.show", "api.realworld.show"],
+  "auth": {
+    "accounts": {
+      "test_user_a": {},
+      "test_user_b": {}
+    }
+  }
+}

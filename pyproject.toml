@@ -1,0 +1,39 @@
+[project]
+name = "bola-scanner"
+version = "0.1.0"
+description = "Scoped automated testing for indicators of BOLA/IDOR in Web APIs"
+requires-python = ">=3.10"
+dependencies = [
+  "playwright==1.57.0",
+  "PyYAML==6.0.3",
+  "httpx==0.28.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.0.2"]
+
+[project.scripts]
+bola-scanner = "main:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+python_files = ["test_*.py"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["main", "pipeline"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["core*", "auth*", "crawler*", "collector*", "analyzer*", "executor*", "reporter*"]
