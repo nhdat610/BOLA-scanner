@@ -1,4 +1,3 @@
-playwright
-PyYAML
-httpx
-pytest
+playwright==1.57.0
+PyYAML==6.0.3
+httpx==0.28.1

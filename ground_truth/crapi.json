@@ -1,0 +1,26 @@
+{
+  "target": "crapi",
+  "description": "Ground truth for the two documented crAPI BOLA challenges.",
+  "endpoints": [
+    {
+      "method": "GET",
+      "endpoint": "/identity/api/v2/vehicle/{id}/location",
+      "bola": true,
+      "identifier": {
+        "location": "path",
+        "key": "vehicleid"
+      },
+      "source": "OWASP crAPI Challenge 1 - Access details of another user's vehicle."
+    },
+    {
+      "method": "GET",
+      "endpoint": "/workshop/api/mechanic/mechanic_report",
+      "bola": true,
+      "identifier": {
+        "location": "query",
+        "key": "report_id"
+      },
+      "source": "crAPI Challenge 2 - Access mechanic reports of other users."
+    }
+  ]
+}

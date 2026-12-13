@@ -6,19 +6,10 @@ def test_generate_report():
         "total_test_cases": 3,
         "total_analyzed": 3,
         "results": [
-            {
-                "test_case_id": "TC001",
-                "classification": "potential_bola"
-            },
-            {
-                "test_case_id": "TC002",
-                "classification": "needs_review"
-            },
-            {
-                "test_case_id": "TC003",
-                "classification": "not_indicated"
-            }
-        ]
+            {"test_case_id": "TC001", "classification": "potential_bola"},
+            {"test_case_id": "TC002", "classification": "needs_review"},
+            {"test_case_id": "TC003", "classification": "not_indicated"},
+        ],
     }
 
     report = generate_report(analysis_result)
@@ -35,11 +26,7 @@ def test_generate_report():
 
 
 def test_empty_report():
-    analysis_result = {
-        "total_test_cases": 0,
-        "total_analyzed": 0,
-        "results": []
-    }
+    analysis_result = {"total_test_cases": 0, "total_analyzed": 0, "results": []}
 
     report = generate_report(analysis_result)
 

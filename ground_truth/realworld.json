@@ -1,0 +1,37 @@
+
+{
+  "target": "realworld",
+  "description": "Ground truth for evaluating BOLA-scanner on the RealWorld API. The listed endpoints are used as negative BOLA test cases.",
+  "endpoints": [
+    {
+      "method": "GET",
+      "endpoint": "/api/articles/{slug}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "slug"
+      },
+      "source": "Public article endpoint. Cross-account and anonymous access were observed."
+    },
+    {
+      "method": "GET",
+      "endpoint": "/api/articles/{slug}/comments",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "slug"
+      },
+      "source": "Public article comments endpoint. Cross-account and anonymous access were observed; response differences should be manually checked."
+    },
+    {
+      "method": "GET",
+      "endpoint": "/api/profiles/{username}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "username"
+      },
+      "source": "Public profile endpoint. Anonymous access was observed."
+    }
+  ]
+}

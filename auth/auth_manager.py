@@ -1,93 +1,68 @@
-from urllib.parse import urlsplit
+"""Per-account HTTP headers built from a captured browser session."""
+
+import os
 import re
+from urllib.parse import urlsplit
 
-from auth.providers.cookie import cookie_header
-from auth.providers.bearer import bearer_header
-from auth.providers.custom_headers import resolve_header_values
-
-
-SENSITIVE_HEADER_NAMES = {
-    "authorization", "cookie", "set-cookie", "x-api-key"
-}
+_ENV_REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
+_HAS_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*\s+\S+")
 
 
-def _same_origin(left, right):
-    a, b = urlsplit(left), urlsplit(right)
-
-    def port(parts):
-        return parts.port or (443 if parts.scheme == "https" else 80)
-
-    return (
-        a.scheme.lower() == b.scheme.lower()
-        and (a.hostname or "").lower() == (b.hostname or "").lower()
-        and port(a) == port(b)
-    )
+def _env(name):
+    value = os.environ.get(name)
+    if value is None:
+        raise ValueError(f"Environment variable '{name}' is not set.")
+    return value
 
 
-class AuthenticationManager:
-    """Build per-account HTTP headers from an isolated browser session."""
+def _cookie_header(cookies, url):
+    host = (urlsplit(url).hostname or "").lower()
+    pairs = []
+    for cookie in cookies:
+        domain = cookie.get("domain", "").lstrip(".").lower()
+        if domain and (host == domain or host.endswith("." + domain)):
+            pairs.append(f"{cookie['name']}={cookie['value']}")
+    return "; ".join(pairs)
 
-    def __init__(self, auth_config=None):
-        self.auth_config = auth_config or {}
 
-    def build_headers(self, account_name, target_url, cookies,
-                      captured_headers=None):
-        account_config = (
-            self.auth_config.get("accounts", {}).get(account_name, {}) or {}
-        )
-        defaults = self.auth_config.get("defaults", {}) or {}
-        config = {**defaults, **account_config}
-        headers = {}
-
-        cookie_mode = config.get("cookie", "auto")
-        if cookie_mode is not False:
-            value = cookie_header(cookies, target_url)
-            if value:
-                headers["Cookie"] = value
-
-        bearer_env = config.get("bearer_token_env")
+def _authorization(config, url, captured_headers):
+    if config.get("bearer_token_env"):
+        token = _env(config["bearer_token_env"])
+    elif config.get("capture_authorization", True):
+        host = (urlsplit(url).hostname or "").lower()
+        by_host = captured_headers.get("authorization_by_host", {})
+        token = by_host.get(host) or captured_headers.get("authorization")
+    else:
         token = None
-        if bearer_env:
-            import os
-            token = os.environ.get(bearer_env)
-            if token is None:
-                raise ValueError(
-                    f"Environment variable '{bearer_env}' is not set."
-                )
-        elif config.get("capture_authorization", True):
-            captured_headers = captured_headers or {}
-            host = (urlsplit(target_url).hostname or "").lower()
-            by_host = captured_headers.get("authorization_by_host", {})
-            token = by_host.get(host) or captured_headers.get("authorization")
-
-        authorization = None
-        if token:
-            token = str(token).strip()
-            # Preserve an existing authorization scheme such as "Token" or
-            # "Bearer"; otherwise use the conventional Bearer scheme.
-            if re.match(r"^[A-Za-z][A-Za-z0-9_-]*\s+\S+", token):
-                authorization = token
-            else:
-                authorization = bearer_header(token)
-        if authorization:
-            headers["Authorization"] = authorization
-
-        headers.update(resolve_header_values(config.get("custom_headers", {})))
-        return headers
-
-
-def capture_authorization_header(request, target_url=None, allowed_hosts=None):
-    """Capture Authorization only from the target or an explicitly allowed host."""
-    try:
-        parts = urlsplit(request.url)
-        hostname = (parts.hostname or "").lower()
-        allowed = {str(host).lower() for host in (allowed_hosts or [])}
-        target_host = (urlsplit(target_url).hostname or "").lower() if target_url else ""
-        if hostname == target_host:
-            if target_url and not _same_origin(request.url, target_url):
-                return None
-        elif hostname not in allowed:
-            return None
-        return request.headers.get("authorization")
-    except (AttributeError, TypeError, ValueError):
+    if not token:
         return None
+    token = str(token).strip()
+    # Keep an existing scheme such as "Token" or "Bearer"; otherwise assume Bearer.
+    return token if _HAS_SCHEME.match(token) else f"Bearer {token}"
+
+
+def _custom_headers(headers):
+    result = {}
+    for name, value in (headers or {}).items():
+        if not isinstance(name, str) or not isinstance(value, str):
+            raise ValueError("Custom header names and values must be strings.")
+        match = _ENV_REFERENCE.match(value)
+        result[name] = _env(match.group(1)) if match else value
+    return result
+
+
+def build_headers(auth_config, account_name, url, cookies, captured_headers=None):
+    """Build request headers for one account and one request URL."""
+    auth_config = auth_config or {}
+    account = (auth_config.get("accounts") or {}).get(account_name) or {}
+    config = {**(auth_config.get("defaults") or {}), **account}
+    headers = {}
+    if config.get("cookie", "auto") is not False:
+        cookie = _cookie_header(cookies, url)
+        if cookie:
+            headers["Cookie"] = cookie
+    authorization = _authorization(config, url, captured_headers or {})
+    if authorization:
+        headers["Authorization"] = authorization
+    headers.update(_custom_headers(config.get("custom_headers")))
+    return headers

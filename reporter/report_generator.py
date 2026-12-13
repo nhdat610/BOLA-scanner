@@ -1,3 +1,5 @@
+"""Build the BOLA report and print it on the CLI."""
+
 from collections import Counter, defaultdict
 
 
@@ -39,27 +41,25 @@ def _endpoint_summaries(results):
         else:
             verdict = "not_tested"
 
-        summaries.append({
-            "method": method,
-            "endpoint": endpoint,
-            "identifier_location": location,
-            "identifier_key": key,
-            "verdict": verdict,
-            "tests": sum(counts.values()),
-            **{name: counts[name] for name in CLASS_ORDER},
-        })
+        summaries.append(
+            {
+                "method": method,
+                "endpoint": endpoint,
+                "identifier_location": location,
+                "identifier_key": key,
+                "verdict": verdict,
+                "tests": sum(counts.values()),
+                **{name: counts[name] for name in CLASS_ORDER},
+            }
+        )
 
-    summaries.sort(key=lambda row: (CLASS_ORDER.index(row["verdict"]),
-                                    str(row["endpoint"])))
+    summaries.sort(key=lambda row: (CLASS_ORDER.index(row["verdict"]), str(row["endpoint"])))
     return summaries
 
 
 def build_conclusion(results, endpoints):
     counts = Counter(item.get("classification") for item in results)
-    tested = (
-        counts["potential_bola"] + counts["needs_review"]
-        + counts["not_indicated"]
-    )
+    tested = counts["potential_bola"] + counts["needs_review"] + counts["not_indicated"]
 
     flagged = [row for row in endpoints if row["verdict"] == "potential_bola"]
     review = [row for row in endpoints if row["verdict"] == "needs_review"]
@@ -107,16 +107,15 @@ def build_conclusion(results, endpoints):
         "potential_bola_endpoints": names(flagged),
         "needs_review_endpoints": names(review),
         "needs_review_test_cases": [
-            item.get("test_case_id") for item in results
+            item.get("test_case_id")
+            for item in results
             if item.get("classification") == "needs_review"
         ],
     }
 
 
 def generate_report(analysis_result, meta=None):
-    """
-    Generate the final BOLA report with an overall conclusion.
-    """
+    """Generate the final BOLA report with an overall conclusion."""
     meta = meta or {}
     results = analysis_result.get("results", [])
 
@@ -126,14 +125,16 @@ def generate_report(analysis_result, meta=None):
     conclusion = build_conclusion(results, endpoints)
 
     not_tested_reasons = Counter(
-        item.get("reason") for item in results
-        if item.get("classification") == "not_tested"
+        item.get("reason") for item in results if item.get("classification") == "not_tested"
     )
 
     findings = sorted(
         results,
-        key=lambda item: CLASS_ORDER.index(item.get("classification"))
-        if item.get("classification") in CLASS_ORDER else len(CLASS_ORDER)
+        key=lambda item: (
+            CLASS_ORDER.index(item.get("classification"))
+            if item.get("classification") in CLASS_ORDER
+            else len(CLASS_ORDER)
+        ),
     )
 
     return {
@@ -143,8 +144,7 @@ def generate_report(analysis_result, meta=None):
             "total_test_cases": analysis_result.get("total_test_cases", 0),
             "total_analyzed": len(results),
             "executed": (
-                summary["potential_bola"] + summary["needs_review"]
-                + summary["not_indicated"]
+                summary["potential_bola"] + summary["needs_review"] + summary["not_indicated"]
             ),
             "potential_bola": summary["potential_bola"],
             "needs_review": summary["needs_review"],
@@ -155,6 +155,7 @@ def generate_report(analysis_result, meta=None):
             "accounts": meta.get("accounts"),
             "allow_mutation": meta.get("allow_mutation"),
             "test_case_filtering": meta.get("generation_stats"),
+            "openapi_used": meta.get("openapi_used", False),
             "not_tested_reasons": dict(not_tested_reasons),
         },
         "endpoints": endpoints,
@@ -164,22 +165,28 @@ def generate_report(analysis_result, meta=None):
 
 def _print_finding(item):
     print()
-    print(f"Test case: {item.get('test_case_id')}  "
-          f"[{item.get('classification')}"
-          f"{', confidence ' + item['confidence'] if item.get('confidence') else ''}]")
+    print(
+        f"Test case: {item.get('test_case_id')}  "
+        f"[{item.get('classification')}"
+        f"{', confidence ' + item['confidence'] if item.get('confidence') else ''}]"
+    )
     print(f"Endpoint: {item.get('method')} {item.get('endpoint')}")
     print(f"Request: {item.get('request_url')}")
     print(f"Source account: {item.get('source_account')}")
     print(f"Object owner: {item.get('object_owner_account')}")
-    print(f"Identifier: {item.get('identifier_key')} "
-          f"{item.get('original_value')} -> {item.get('replacement_value')}")
+    print(
+        f"Identifier: {item.get('identifier_key')} "
+        f"{item.get('original_value')} -> {item.get('replacement_value')}"
+    )
     print(f"HTTP status: {item.get('response_status')}")
     print(f"Reason: {item.get('reason')}")
 
     evidence = item.get("evidence") or {}
-    print(f"Evidence: owner status={evidence.get('status_comparison', {}).get('owner_status')}, "
-          f"anonymous status={evidence.get('status_comparison', {}).get('anonymous_status')}, "
-          f"similarity to owner data={evidence.get('owner_similarity')}")
+    print(
+        f"Evidence: owner status={evidence.get('status_comparison', {}).get('owner_status')}, "
+        f"anonymous status={evidence.get('status_comparison', {}).get('anonymous_status')}, "
+        f"similarity to owner data={evidence.get('owner_similarity')}"
+    )
 
     if evidence.get("identifier_found"):
         print(f"Identifier found at: {', '.join(evidence['identifier_paths'])}")
@@ -189,10 +196,7 @@ def _print_finding(item):
 
 
 def print_report(report):
-    """
-    Display the final report on the CLI: conclusion first, then endpoints,
-    then only the findings that need a human (the JSON keeps everything).
-    """
+    """Print the conclusion, the endpoints, then only the findings that need a human."""
     summary = report["summary"]
     conclusion = report.get("conclusion", {})
 
@@ -205,11 +209,11 @@ def print_report(report):
 
     print()
     print(f"Total test cases: {summary['total_test_cases']}")
-    print(f"Executed: {summary.get('executed', summary['total_analyzed'])}")
+    print(f"Executed: {summary['executed']}")
     print(f"Potential BOLA: {summary['potential_bola']}")
     print(f"Needs review: {summary['needs_review']}")
     print(f"Not indicated: {summary['not_indicated']}")
-    print(f"Not tested: {summary.get('not_tested', 0)}")
+    print(f"Not tested: {summary['not_tested']}")
 
     coverage = report.get("coverage") or {}
     reasons = coverage.get("not_tested_reasons") or {}
@@ -218,10 +222,12 @@ def print_report(report):
 
     filtering = coverage.get("test_case_filtering") or {}
     if filtering:
-        print("Filtered before execution: " + ", ".join(
-            f"{name.replace('excluded_', '')}={value}"
-            for name, value in filtering.items()
-        ))
+        print(
+            "Filtered before execution: "
+            + ", ".join(
+                f"{name.replace('excluded_', '')}={value}" for name, value in filtering.items()
+            )
+        )
 
     endpoints = report.get("endpoints") or []
     if endpoints:
@@ -230,12 +236,15 @@ def print_report(report):
         print("ENDPOINTS")
         print("-" * 60)
         for row in endpoints:
-            print(f"[{row['verdict']:<14}] {row['method']} {row['endpoint']} "
-                  f"({row['identifier_location']}:{row['identifier_key']}) "
-                  f"tests={row['tests']}")
+            print(
+                f"[{row['verdict']:<14}] {row['method']} {row['endpoint']} "
+                f"({row['identifier_location']}:{row['identifier_key']}) "
+                f"tests={row['tests']}"
+            )
 
     flagged = [
-        item for item in report.get("findings", [])
+        item
+        for item in report.get("findings", [])
         if item.get("classification") in ("potential_bola", "needs_review")
     ]
 

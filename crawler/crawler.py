@@ -1,328 +1,126 @@
+"""Browser-based in-scope crawling and HTTP traffic collection."""
+
+import asyncio
+import logging
+import re
 from collections import deque
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
-from playwright.async_api import async_playwright, Error as PlaywrightError
+from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import async_playwright
 
-from auth.session import (
-    create_authenticated_context,
-    wait_for_manual_session,
-)
+from core.config import section
 
-from auth.auth_manager import capture_authorization_header
+logger = logging.getLogger(__name__)
 
 
 def normalize_url(url):
-    """
-    Remove URL fragments and add a root path when missing.
-    """
-    parsed_url = urlparse(url)
-
-    path = parsed_url.path or "/"
-
-    return parsed_url._replace(
-        path=path,
-        fragment=""
-    ).geturl()
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", parts.query, ""))
 
 
-def is_in_scope(url, allowed_hosts):
-    """
-    Check whether a URL belongs to one of the allowed hosts.
-    """
-    parsed_url = urlparse(url)
-
-    if parsed_url.scheme not in {"http", "https"}:
-        return False
-
-    hostname = (parsed_url.hostname or "").lower()
-
-    normalized_hosts = {
-        host.lower()
-        for host in allowed_hosts
-        if isinstance(host, str) and host.strip()
-    }
-
-    return hostname in normalized_hosts
+def _is_excluded(url, patterns):
+    path = urlsplit(url).path.lower()
+    return any(re.search(pattern, path, re.IGNORECASE) for pattern in patterns)
 
 
-async def extract_navigation_urls(page, current_url, allowed_hosts):
-    """
-    Extract internal navigation URLs from the current page.
-    """
+async def extract_navigation_urls(page, current_url, scope, exclude_patterns):
     urls = set()
-
     try:
-        links = await page.locator(
-            'a[href], [role="link"][href]'
-        ).evaluate_all(
-            """
-            elements => elements
-                .map(element => element.getAttribute("href"))
-                .filter(Boolean)
-            """
+        links = await page.locator('a[href], [role="link"][href]').evaluate_all(
+            "elements => elements.map(element => element.getAttribute('href')).filter(Boolean)"
         )
-
-        for link in links:
-            absolute_url = urljoin(current_url, link)
-            normalized = normalize_url(absolute_url)
-
-            if is_in_scope(normalized, allowed_hosts):
-                urls.add(normalized)
-
     except PlaywrightError as error:
-        print(f"Could not extract links: {error}")
-
+        logger.warning("Could not extract navigation links: %s", error)
+        return urls
+    for link in links:
+        candidate = normalize_url(urljoin(current_url, link))
+        if scope.allows(candidate) and not _is_excluded(candidate, exclude_patterns):
+            urls.add(candidate)
     return urls
 
 
-async def wait_for_page(page, config):
-    """
-    Wait for the page and its network activity to settle.
-    """
-    crawl_config = config.get("crawl", {})
-
-    timeout_ms = crawl_config.get("network_wait_timeout_ms", 2000)
-
-    try:
-        await page.wait_for_load_state(
-            "domcontentloaded",
-            timeout=timeout_ms
-        )
-    except PlaywrightError:
-        pass
-
-    try:
-        await page.wait_for_load_state(
-            "networkidle",
-            timeout=timeout_ms
-        )
-    except PlaywrightError:
-        pass
+async def _wait_for_page(page, timeout_ms):
+    for state in ("domcontentloaded", "networkidle"):
+        try:
+            await page.wait_for_load_state(state, timeout=timeout_ms)
+        except PlaywrightError:
+            logger.debug("Page did not reach %s before timeout", state)
 
 
-async def wait_for_collector(collector):
-    """
-    Wait for pending network requests and response tasks.
-    """
-    wait_network = getattr(
-        collector,
-        "wait_for_network_quiet",
-        None
-    )
-
-    if wait_network is not None:
-        await wait_network()
-
-    wait_tasks = getattr(
-        collector,
-        "wait_for_tasks",
-        None
-    )
-
-    if wait_tasks is not None:
-        await wait_tasks()
-
-
-async def automatic_crawl(
-    page,
-    collector,
-    target_url,
-    start_url,
-    config,
-    allowed_hosts
-):
-    """
-    Automatically crawl internal links after manual interaction.
-    """
-    crawl_config = config.get("crawl", {})
-
-    max_pages = crawl_config.get("max_pages", 30)
-    max_depth = crawl_config.get("max_depth", 2)
-    timeout_ms = crawl_config.get("timeout_ms", 10000)
-
-    queue = deque()
-    visited = set()
-
-    start_urls = [target_url]
-
-    if start_url and start_url != target_url:
-        start_urls.append(start_url)
-
-    for url in start_urls:
-        normalized = normalize_url(url)
-
-        if is_in_scope(normalized, allowed_hosts):
-            queue.append((normalized, 0))
-
+async def automatic_crawl(page, collector, scope, start_url, crawl_config):
+    """Breadth-first crawl of in-scope links within the configured page and depth limits."""
+    max_pages, max_depth = crawl_config["max_pages"], crawl_config["max_depth"]
+    exclusions = crawl_config["exclude_patterns"]
+    queue, queued, visited = deque(), set(), set()
+    for candidate in (scope.target_url, start_url):
+        candidate = normalize_url(candidate)
+        if (
+            scope.allows(candidate)
+            and not _is_excluded(candidate, exclusions)
+            and candidate not in queued
+        ):
+            queue.append((candidate, 0))
+            queued.add(candidate)
     while queue and len(visited) < max_pages:
         current_url, depth = queue.popleft()
-
         if current_url in visited:
             continue
-
-        if not is_in_scope(current_url, allowed_hosts):
-            continue
-
         visited.add(current_url)
-
-        print(f"Visiting: {current_url}")
-        print(f"Depth: {depth}")
-
         try:
             response = await page.goto(
-                current_url,
-                wait_until="domcontentloaded",
-                timeout=timeout_ms
+                current_url, wait_until="domcontentloaded", timeout=crawl_config["timeout_ms"]
             )
-
-            await wait_for_page(page, config)
-
-            await wait_for_collector(collector)
-
-            if response is not None:
-                print(f"Response status: {response.status}")
-
+            await _wait_for_page(page, crawl_config["network_wait_timeout_ms"])
+            await collector.settle()
             final_url = normalize_url(page.url)
-
-            if not is_in_scope(final_url, allowed_hosts):
-                print("Navigation redirected outside the allowed scope.")
+            if not scope.allows(final_url):
+                logger.warning("Navigation redirected outside configured scope")
                 continue
-
+            logger.info(
+                "Crawled [%d/%d] depth=%d status=%s %s",
+                len(visited),
+                max_pages,
+                depth,
+                response.status if response else None,
+                final_url,
+            )
             if depth >= max_depth:
                 continue
-
-            discovered_urls = await extract_navigation_urls(
-                page,
-                final_url,
-                allowed_hosts
-            )
-
-            for discovered_url in discovered_urls:
-                if discovered_url not in visited:
-                    queue.append((discovered_url, depth + 1))
-
+            for found in await extract_navigation_urls(page, final_url, scope, exclusions):
+                if found not in queued and found not in visited:
+                    queue.append((found, depth + 1))
+                    queued.add(found)
         except PlaywrightError as error:
-            print(f"Navigation failed: {error}")
-
-        except Exception as error:
-            print(f"Unexpected crawling error: {error}")
-
-    await wait_for_collector(collector)
-
+            logger.warning("Navigation failed for %s: %s", current_url, error)
+    await collector.settle()
     return sorted(visited)
 
 
-async def crawl(config, collector):
-    """
-    Run one complete scanning session for one account:
-
-    1. Open a browser.
-    2. Let the tester log in and interact manually.
-    3. Continue with automatic internal-link crawling.
-    4. Capture authentication data for later HTTPX execution.
-    5. Close the account's browser context.
-    """
-    target_url = config["target_url"]
-
-    allowed_hosts = config.get("allowed_hosts")
-
-    if not allowed_hosts:
-        allowed_hosts = config.get("scope", {}).get(
-            "allowed_domains", []
-        )
-
-    if not allowed_hosts:
-        raise ValueError("No allowed hosts configured.")
-
-    auth_config = config.get("auth", {})
-
-    account_name = auth_config.get(
-        "active_account",
-        "anonymous"
-    )
-
+async def crawl(config, scope, collector):
+    """Let the tester log in manually, then crawl in scope and return (pages, session)."""
+    scope.validate_target()
+    crawl_config = section(config, "crawl")
+    account = (config.get("auth") or {}).get("active_account", "anonymous")
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(
-            headless=False
-        )
-
-        context = await create_authenticated_context(
-            browser,
-            target_url,
-            auth_config,
-            allowed_hosts
-        )
-
-        page = await context.new_page()
-
-        # Capture Authorization separately for each explicitly allowed host.
-        # Credentials remain in memory and are never written to traffic JSON.
-        captured_headers = {"authorization_by_host": {}}
-
-        def observe_request(request):
-            authorization = capture_authorization_header(
-                request,
-                target_url,
-                allowed_hosts
-            )
-            if authorization:
-                hostname = (urlparse(request.url).hostname or "").lower()
-                captured_headers["authorization_by_host"][hostname] = authorization
-
-        page.on("request", observe_request)
-
-        # Attach the collector before navigating to the target.
-        collector.attach(page)
-
-        print()
-        print(f"Starting session for account: {account_name}")
-        print(f"Target: {target_url}")
-
+        browser = await playwright.chromium.launch(headless=crawl_config["headless"])
+        context = await browser.new_context()
         try:
+            page = await context.new_page()
+            collector.attach(page)
             await page.goto(
-                target_url,
-                wait_until="domcontentloaded",
-                timeout=config.get("crawl", {}).get(
-                    "timeout_ms",
-                    10000
-                )
+                scope.target_url, wait_until="domcontentloaded", timeout=crawl_config["timeout_ms"]
             )
-
-            await wait_for_page(page, config)
-
-            # The tester logs in and explores the application manually.
-            manual_start_url = await wait_for_manual_session(
-                page,
-                account_name
+            await _wait_for_page(page, crawl_config["network_wait_timeout_ms"])
+            await asyncio.to_thread(
+                input, f"Log in as '{account}' in the browser, then press Enter to start crawling: "
             )
-
-            print()
-            print("Starting automatic crawling...")
-
-            visited_urls = await automatic_crawl(
-                page=page,
-                collector=collector,
-                target_url=target_url,
-                start_url=manual_start_url,
-                config=config,
-                allowed_hosts=allowed_hosts
-            )
-
-            await wait_for_collector(collector)
-
-            # Preserve the authenticated session for the HTTPX execution phase.
-            # Cookies and captured Authorization are held only in memory.
-            collector.auth_session = {
+            pages = await automatic_crawl(page, collector, scope, page.url, crawl_config)
+            session = {
                 "cookies": await context.cookies(),
-                "captured_headers": captured_headers
+                "captured_headers": {"authorization_by_host": collector.authorization_by_host},
             }
-
-            print()
-            print(f"Finished session for account: {account_name}")
-            print(f"Discovered pages: {len(visited_urls)}")
-
-            return visited_urls
-
+            return pages, session
         finally:
             await context.close()
             await browser.close()
