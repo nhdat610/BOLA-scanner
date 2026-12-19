@@ -176,7 +176,7 @@ Các tùy chọn trong `crawl` gồm:
 | `network_wait_timeout_ms` | 2000 | Thời gian chờ traffic phát sinh |
 | `network_quiet_ms` | 500 | Khoảng yên lặng để xem traffic đã ổn định |
 | `network_quiet_timeout_ms` | 5000 | Thời gian chờ tối đa để traffic ổn định |
-| `max_response_body` | 100000 | Giới hạn response body thu thập |
+| `max_response_body` | 10000000 | Giới hạn response body thu thập |
 | `headless` | `false` | Chạy trình duyệt ẩn giao diện nếu bật |
 | `exclude_patterns` | đường dẫn logout/signout | Các biểu thức chính quy loại trừ URL khi crawl |
 
@@ -260,7 +260,7 @@ Khi tìm thấy đặc tả, scanner có thể chủ động probe các endpoint
     "max_requests": 100,
     "delay_ms": 500,
     "timeout_ms": 10000,
-    "max_response_body": 100000,
+    "max_response_body": 10000000,
     "controls": true
   }
 }

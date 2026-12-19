@@ -8,7 +8,7 @@
     "network_wait_timeout_ms": 2000,
     "network_quiet_ms": 500,
     "network_quiet_timeout_ms": 5000,
-    "max_response_body": 100000,
+    "max_response_body": 10000000,
     "headless": false,
     "exclude_patterns": ["/(?:logout|signout)(?:/|$)"]
   },
@@ -28,7 +28,7 @@
     "max_requests": 100,
     "delay_ms": 500,
     "timeout_ms": 10000,
-    "max_response_body": 100000,
+    "max_response_body": 10000000,
     "controls": true
   },
   "analysis": {"same_data_threshold": 0.8, "partial_data_threshold": 0.5}
