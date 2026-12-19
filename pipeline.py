@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from analyzer.case_generator import generate_test_cases
+from auth.auth_manager import refresh_sessions
 from analyzer.response_comparator import analyze_responses
 from collector.normalizer import normalize_and_deduplicate
 from collector.openapi_parser import (
@@ -15,6 +16,7 @@ from collector.openapi_parser import (
     find_spec_in_records,
     parse_openapi_file,
 )
+from collector.openapi_probe import probe_openapi_endpoints
 from core.config import section
 from core.scope import Scope
 from crawler.crawler import crawl
@@ -93,10 +95,16 @@ async def run_scan(config, output_dir):
         account_records[account], sessions[account] = await _collect_account(config, scope, account)
     all_records = [record for records in account_records.values() for record in records]
 
+    # Browser tokens may expire within minutes (e.g. a 300 s JWT); renew them before any
+    # request that is sent outside the browser.
+    await refresh_sessions(config, sessions)
+
     spec = await _load_openapi(config, scope, all_records)
     if spec:
         for records in account_records.values():
             enrich_records_with_openapi(records, spec)
+        await probe_openapi_endpoints(spec, account_records, config, sessions)
+        all_records = [record for records in account_records.values() for record in records]
         save_json(output / "openapi_spec.json", spec)
     save_json(
         output / "network_traffic.json",
@@ -108,6 +116,7 @@ async def run_scan(config, output_dir):
     )
     save_json(output / "identifiers_and_test_cases.json", analysis)
 
+    await refresh_sessions(config, sessions)
     execution = await execute_test_cases(analysis["test_cases"], config, sessions)
     save_json(
         output / "test_execution.json",
@@ -154,6 +163,5 @@ def run_evaluate(report_path, truth_path, output_path=None, traffic_path=None):
     )
     if output_path:
         save_json(output_path, result)
-    metrics = {**result["metrics"], "unlabeled_findings": len(result["unknown_findings"])}
-    print(json.dumps(metrics, indent=2))
+    print(json.dumps(result["metrics"], indent=2))
     return result

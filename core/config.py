@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+from auth.auth_manager import validate_login_settings
+
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 DEFAULTS = {
@@ -25,7 +27,7 @@ DEFAULTS = {
         "enabled": True,
         "allow_mutation": False,
         "allowed_methods": sorted(SAFE_METHODS),
-        "max_requests": 50,
+        "max_requests": 100,
         "delay_ms": 500,
         "timeout_ms": 10000,
         "max_response_body": 100000,
@@ -108,6 +110,9 @@ def validate_config(data):
     auth = config.setdefault("auth", {})
     if not isinstance(auth, dict) or not isinstance(auth.get("accounts", {}), dict):
         raise ValueError("auth and auth.accounts must be JSON objects.")
+    for name, account in auth.get("accounts", {}).items():
+        if isinstance(account, dict) and "login" in account:
+            validate_login_settings(name, account["login"])
     return config
 
 

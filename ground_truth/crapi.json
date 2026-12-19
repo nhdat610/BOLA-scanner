@@ -1,6 +1,6 @@
 {
   "target": "crapi",
-  "description": "Ground truth for the two documented crAPI BOLA challenges.",
+  "description": "Ground truth for crAPI (OWASP/crAPI, commit 4f7d4cb of 2026-12-16). The two documented BOLA challenges plus further object-id endpoints labelled from the service source code. Verify against the deployed version before relying on a label.",
   "endpoints": [
     {
       "method": "GET",
@@ -21,6 +21,66 @@
         "key": "report_id"
       },
       "source": "crAPI Challenge 2 - Access mechanic reports of other users."
+    },
+    {
+      "method": "GET",
+      "endpoint": "/workshop/api/shop/orders/{order_id}",
+      "bola": true,
+      "identifier": {
+        "location": "path",
+        "key": "order_id"
+      },
+      "source": "crAPI workshop shop/views.py OrderControlView.get: Order.objects.get(id=order_id) with no owner check and no @jwt_auth_required, so the order and its user data are returned to anyone. Because it is also reachable without credentials, the scanner's anonymous control can classify it as public (expected false negative)."
+    },
+    {
+      "method": "GET",
+      "endpoint": "/workshop/api/merchant/service_requests/{vin}",
+      "bola": true,
+      "identifier": {
+        "location": "path",
+        "key": "vin"
+      },
+      "source": "crAPI workshop merchant/views.py UserServiceRequestsView.get: filters by vehicle VIN only, no owner check and no @jwt_auth_required; the response contains the owner's email and phone number. data/crapi shows user A, user B and an anonymous client receiving the same data. Because it is also reachable without credentials, the scanner's anonymous control classifies it as public (known false negative)."
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/workshop/api/shop/orders/{order_id}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "order_id"
+      },
+      "source": "crAPI workshop shop/views.py OrderControlView.put returns 403 when user != order.user."
+    },
+    {
+      "method": "POST",
+      "endpoint": "/workshop/api/shop/orders/return_order",
+      "bola": false,
+      "identifier": {
+        "location": "query",
+        "key": "order_id"
+      },
+      "source": "crAPI workshop shop/views.py ReturnOrder.post returns 403 when user != order.user."
+    },
+    {
+      "method": "GET",
+      "endpoint": "/identity/api/v2/user/videos/{video_id}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "video_id"
+      },
+      "source": "crAPI identity ProfileServiceImpl.getProfileVideo only returns the caller's own video (findByUser_id) and responds 404 for any other id."
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/identity/api/v2/user/videos/{video_id}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "video_id"
+      },
+      "source": "crAPI identity ProfileServiceImpl.updateProfileVideo always updates the caller's own video and ignores the id in the path."
     }
   ]
 }

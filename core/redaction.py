@@ -19,6 +19,7 @@ _EXACT = {
     "sessionid",
     "email",
     "phone",
+    "number",
     "phonenumber",
     "fullname",
     "firstname",

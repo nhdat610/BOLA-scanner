@@ -1,7 +1,6 @@
-
 {
   "target": "realworld",
-  "description": "Ground truth for evaluating BOLA-scanner on the RealWorld API. The listed endpoints are used as negative BOLA test cases.",
+  "description": "Ground truth for evaluating BOLA-scanner on the RealWorld (Conduit) API. The three public GET endpoints are negative cases. The author-only write endpoints are negative cases taken from the RealWorld OpenAPI specification (gothinkster/realworld specs/api/openapi.yml, which lists a 403 response for each); verify them against the deployed implementation. These are the only operations of the specification that take an object identifier and are restricted to an owner.",
   "endpoints": [
     {
       "method": "GET",
@@ -32,6 +31,36 @@
         "key": "username"
       },
       "source": "Public profile endpoint. Anonymous access was observed."
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/articles/{slug}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "slug"
+      },
+      "source": "RealWorld spec UpdateArticle: authentication required, 403 for a user who is not the author."
+    },
+    {
+      "method": "DELETE",
+      "endpoint": "/api/articles/{slug}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "slug"
+      },
+      "source": "RealWorld spec DeleteArticle: authentication required, 403 for a user who is not the author."
+    },
+    {
+      "method": "DELETE",
+      "endpoint": "/api/articles/{slug}/comments/{id}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "id"
+      },
+      "source": "RealWorld spec DeleteArticleComment: authentication required, 403 for a user who is not the comment author."
     }
   ]
 }

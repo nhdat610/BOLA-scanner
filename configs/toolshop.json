@@ -1,0 +1,34 @@
+{
+  "target_url": "https://practicesoftwaretesting.com",
+  "allowed_hosts": [
+    "practicesoftwaretesting.com",
+    "api.practicesoftwaretesting.com"
+  ],
+  "openapi": {
+    "url": "https://api.practicesoftwaretesting.com/docs?api-docs.json"
+  },
+  "auth": {
+    "accounts": {
+      "test_user_a": {
+        "login": {
+          "url": "https://api.practicesoftwaretesting.com/users/login",
+          "body": {
+            "email": "${TOOLSHOP_A_EMAIL}",
+            "password": "${TOOLSHOP_A_PASSWORD}"
+          },
+          "token_path": "access_token"
+        }
+      },
+      "test_user_b": {
+        "login": {
+          "url": "https://api.practicesoftwaretesting.com/users/login",
+          "body": {
+            "email": "${TOOLSHOP_B_EMAIL}",
+            "password": "${TOOLSHOP_B_PASSWORD}"
+          },
+          "token_path": "access_token"
+        }
+      }
+    }
+  }
+}

@@ -7,7 +7,7 @@ import time
 
 import httpx
 
-from auth.auth_manager import build_headers
+from auth.auth_manager import build_headers, login_is_due, refresh_session
 from core.config import SAFE_METHODS, section
 from core.redaction import clean_headers, sanitize_response_body
 from core.scope import Scope
@@ -47,7 +47,7 @@ def validate_test_case(test_case, config):
     return True, None
 
 
-async def _send(client, method, request, headers, timeout_s, max_body):
+async def send_request(client, method, request, headers, timeout_s, max_body):
     """Send one request; return (response summary, elapsed milliseconds)."""
     started = time.perf_counter()
     try:
@@ -141,7 +141,9 @@ async def execute_test_cases(test_cases, config, account_sessions=None):
 
     async with httpx.AsyncClient(timeout=timeout_s, follow_redirects=False) as client:
 
-        async def send(case, account):
+        login_locks = {}
+
+        async def send_once(case, account):
             """Send the case's request as `account` (None = without credentials)."""
             request = case["request"]
             headers = {"Accept": ACCEPT}
@@ -155,7 +157,29 @@ async def execute_test_cases(test_cases, config, account_sessions=None):
                     session.get("captured_headers", {}),
                 )
                 headers.setdefault("Accept", ACCEPT)
-            return await _send(client, _method(case), request, headers, timeout_s, max_body)
+            return await send_request(client, _method(case), request, headers, timeout_s, max_body)
+
+        async def renew_token(account):
+            """Log in again when the account defines a login request and none ran recently."""
+            session = sessions.get(account)
+            if session is None:
+                return False
+            async with login_locks.setdefault(account, asyncio.Lock()):
+                if not login_is_due(auth_config, account, session):
+                    return False
+                return await refresh_session(client, config, account, session, timeout_s)
+
+        async def send(case, account):
+            """Like send_once, but retry once with a fresh token after a 401.
+
+            Short-lived tokens (a few minutes) expire between the browser session and the
+            execution; without this the owner or source control returns 401 and the case
+            can only be reported as needs_review.
+            """
+            response, elapsed = await send_once(case, account)
+            if account is not None and response["status"] == 401 and await renew_token(account):
+                response, elapsed = await send_once(case, account)
+            return response, elapsed
 
         async def control(key, case, account):
             if key not in control_cache:
