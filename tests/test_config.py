@@ -13,7 +13,7 @@ def test_load_and_fill_defaults(tmp_path):
         json.dumps({"target_url": "http://localhost:8888", "allowed_hosts": ["localhost"]})
     )
     config = load_config(path)
-    assert config["execution"]["max_requests"] == 50
+    assert config["execution"]["max_requests"] == 100
     assert config["crawl"]["exclude_patterns"]
     assert config["auth"] == {}
 

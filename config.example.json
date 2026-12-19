@@ -25,7 +25,7 @@
     "enabled": true,
     "allow_mutation": false,
     "allowed_methods": ["GET", "HEAD", "OPTIONS"],
-    "max_requests": 50,
+    "max_requests": 100,
     "delay_ms": 500,
     "timeout_ms": 10000,
     "max_response_body": 100000,

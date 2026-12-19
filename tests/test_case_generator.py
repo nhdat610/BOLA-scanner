@@ -182,3 +182,35 @@ def test_max_per_group_limits_candidates_and_is_counted():
     from_b = [c for c in result["test_cases"] if c["source_account"] == "b"]
     assert len(from_b) == 1
     assert result["stats"]["excluded_capped"] == 2
+
+
+def test_openapi_probe_binary_resource_can_seed_cross_account_get_tests():
+    def binary_probe(value):
+        record = make_record(f"https://api.example.test/invoices/{value}/download-pdf")
+        record.update(
+            resource_type="openapi_probe",
+            openapi_path="/invoices/{invoice_number}/download-pdf",
+            openapi_parameters=[
+                {"name": "invoice_number", "in": "path", "required": True}
+            ],
+            response={
+                "status": 200,
+                "headers": {"content-type": "application/pdf"},
+                "body": None,
+                "body_size": 128,
+                "body_sha256": f"hash-{value}",
+            },
+        )
+        return record
+
+    result = generate_test_cases(
+        {
+            "account_a": [binary_probe("INV-A")],
+            "account_b": [binary_probe("INV-B")],
+        }
+    )
+
+    assert result["total_test_cases"] == 2
+    assert {case["endpoint"] for case in result["test_cases"]} == {
+        "/invoices/{invoice_number}/download-pdf"
+    }

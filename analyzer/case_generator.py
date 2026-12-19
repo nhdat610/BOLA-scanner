@@ -205,7 +205,21 @@ def _is_usable_record(record):
     if response.get("body") is not None:
         return True
     content_type = str((response.get("headers") or {}).get("content-type", "")).lower()
-    return "json" in content_type
+    if "json" in content_type:
+        return True
+
+    # A bounded OpenAPI GET probe may return a binary representation (PDF, image,
+    # etc.). Its identifier provenance comes from the account's collection
+    # response; the response hash can still be compared with owner/anonymous
+    # controls, even though there is no JSON body to parse.
+    return bool(
+        record.get("resource_type") == "openapi_probe"
+        and response.get("body_sha256")
+        and int(response.get("body_size") or 0) > 0
+    )
+
+
+is_usable_record = _is_usable_record
 
 
 def _interleave(groups):

@@ -106,7 +106,7 @@ def _run(monkeypatch, cases, execution, sessions):
         sent.append((method, request["url"], "Authorization" in headers or "Cookie" in headers))
         return {"status": 200, "body": {"id": 1}, "error": None}, 1.0
 
-    monkeypatch.setattr(runner, "_send", fake_send)
+    monkeypatch.setattr(runner, "send_request", fake_send)
     config = {
         "target_url": "http://localhost:8888/",
         "allowed_hosts": ["localhost"],
@@ -153,3 +153,63 @@ def test_controls_disabled_and_mutation_blocked(monkeypatch):
     assert len(sent) == 1
     assert "controls_run" not in results[0]
     assert results[1]["status"] == "skipped"
+
+
+# --- automatic re-login after 401 ---------------------------------------------------------
+
+
+def _expiring_token_run(monkeypatch, login_ok=True):
+    """Account `a` holds an expired token; only the token "fresh" is accepted."""
+    sent, logins = [], []
+
+    async def fake_send(client, method, request, headers, timeout_s, max_body):
+        token = headers.get("Authorization")
+        sent.append(token)
+        if token == "Bearer fresh":
+            return {"status": 200, "body": {"id": 1}, "error": None}, 1.0
+        return {"status": 401, "body": {"message": "Unauthorized"}, "error": None}, 1.0
+
+    async def fake_login(client, config, account, session, timeout_s=10):
+        logins.append(account)
+        if not login_ok:
+            return False
+        by_host = session.setdefault("captured_headers", {}).setdefault("authorization_by_host", {})
+        by_host["localhost"] = "Bearer fresh"
+        session["login_at"] = 0.0
+        return True
+
+    monkeypatch.setattr(runner, "send_request", fake_send)
+    monkeypatch.setattr(runner, "refresh_session", fake_login)
+    config = {
+        "target_url": "http://localhost:8888/",
+        "allowed_hosts": ["localhost"],
+        "auth": {
+            "accounts": {
+                "a": {"login": {"url": "http://localhost:8888/login"}},
+                "b": {},
+            }
+        },
+        "execution": {"delay_ms": 0, "controls": False},
+    }
+    sessions = {
+        "a": {"captured_headers": {"authorization_by_host": {"localhost": "Bearer old"}}},
+        "b": {},
+    }
+    results = asyncio.run(runner.execute_test_cases(_cases(1), config, sessions))
+    return results, sent, logins
+
+
+def test_expired_token_is_renewed_and_request_retried(monkeypatch):
+    results, sent, logins = _expiring_token_run(monkeypatch)
+
+    assert logins == ["a"]
+    assert sent == ["Bearer old", "Bearer fresh"]
+    assert results[0]["response"]["status"] == 200
+
+
+def test_failed_login_leaves_the_401_in_place(monkeypatch):
+    results, sent, logins = _expiring_token_run(monkeypatch, login_ok=False)
+
+    assert logins == ["a"]
+    assert sent == ["Bearer old"]
+    assert results[0]["response"]["status"] == 401

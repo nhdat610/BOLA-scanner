@@ -1,0 +1,146 @@
+{
+  "target": "toolshop",
+  "description": "Ground truth for Practice Software Testing (Toolshop) Sprint 5, derived from the public source code. Carts are excluded because they are anonymous and have no owner. Verify against the deployed version before relying on a label.",
+  "endpoints": [
+    {
+      "method": "GET",
+      "endpoint": "/favorites/{favoriteId}",
+      "bola": true,
+      "identifier": {
+        "location": "path",
+        "key": "favoriteId"
+      },
+      "source": "Toolshop Sprint 5 source (API/app): FavoriteService::getFavoriteById uses Favorite::findOrFail with no user_id filter."
+    },
+    {
+      "method": "DELETE",
+      "endpoint": "/favorites/{favoriteId}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "favoriteId"
+      },
+      "source": "Toolshop Sprint 5 source (API/app): FavoriteService::deleteFavorite filters by Auth::id()."
+    },
+    {
+      "method": "GET",
+      "endpoint": "/invoices/{invoiceId}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "invoiceId"
+      },
+      "source": "Toolshop Sprint 5 source (API/app): InvoiceService::getInvoice applies forUser() for non-admin users."
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/invoices/{invoiceId}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "invoiceId"
+      },
+      "source": "Toolshop Sprint 5 source (API/app): InvoiceService::updateInvoice filters by user_id."
+    },
+    {
+      "method": "PATCH",
+      "endpoint": "/invoices/{invoiceId}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "invoiceId"
+      },
+      "source": "Toolshop Sprint 5 source (API/app): InvoiceService::patchInvoice filters by user_id."
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/invoices/{invoiceId}/status",
+      "bola": true,
+      "identifier": {
+        "location": "path",
+        "key": "invoiceId"
+      },
+      "source": "Toolshop Sprint 5 source (API/app): updateInvoiceStatus updates any invoice id; only authentication is required, no owner or role check."
+    },
+    {
+      "method": "GET",
+      "endpoint": "/invoices/{invoice_number}/download-pdf",
+      "bola": true,
+      "identifier": {
+        "location": "path",
+        "key": "invoice_number"
+      },
+      "source": "Toolshop Sprint 5 source (API/app): downloadPDF looks up the file by invoice number with no owner check. Testable only when the PDF exists."
+    },
+    {
+      "method": "GET",
+      "endpoint": "/invoices/{invoice_number}/download-pdf-status",
+      "bola": true,
+      "identifier": {
+        "location": "path",
+        "key": "invoice_number"
+      },
+      "source": "Toolshop Sprint 5 source (API/app): getPDFStatus looks up the download by invoice number with no owner check. Testable only when a download record exists."
+    },
+    {
+      "method": "GET",
+      "endpoint": "/messages/{messageId}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "messageId"
+      },
+      "source": "Toolshop Sprint 5 source (API/app): ContactService::getMessageById filters by user_id for non-admin users."
+    },
+    {
+      "method": "POST",
+      "endpoint": "/messages/{messageId}/reply",
+      "bola": true,
+      "identifier": {
+        "location": "path",
+        "key": "messageId"
+      },
+      "source": "Toolshop Sprint 5 source (API/app): ContactService::addReply writes to any message id with no owner check."
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/messages/{messageId}/status",
+      "bola": true,
+      "identifier": {
+        "location": "path",
+        "key": "messageId"
+      },
+      "source": "Toolshop Sprint 5 source (API/app): ContactService::updateStatus uses findOrFail with no owner or role check."
+    },
+    {
+      "method": "GET",
+      "endpoint": "/users/{userId}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "userId"
+      },
+      "source": "Toolshop Sprint 5 source (API/app): UserService::getUserById allows only the same user or an admin."
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/users/{userId}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "userId"
+      },
+      "source": "Toolshop Sprint 5 source (API/app): UserService::updateUser allows only the same user or an admin."
+    },
+    {
+      "method": "PATCH",
+      "endpoint": "/users/{userId}",
+      "bola": false,
+      "identifier": {
+        "location": "path",
+        "key": "userId"
+      },
+      "source": "Toolshop Sprint 5 source (API/app): UserService::patchUser allows only the same user or an admin."
+    }
+  ]
+}

@@ -59,10 +59,12 @@ BOLA-scanner/
 │   └── auth_manager.py
 ├── collector/
 │   ├── normalizer.py
-│   └── openapi_parser.py
+│   ├── openapi_parser.py
+│   └── openapi_probe.py
 ├── configs/
 │   ├── crapi.json
-│   └── realworld.json
+│   ├── realworld.json
+│   └── toolshop.json
 ├── core/
 │   ├── config.py
 │   ├── redaction.py
@@ -72,12 +74,14 @@ BOLA-scanner/
 │   └── network_collector.py
 ├── data/
 │   ├── crapi/
-│   └── realworld/
+│   ├── realworld/
+│   └── toolshop/
 ├── executor/
 │   └── runner.py
 ├── ground_truth/
 │   ├── crapi.json
-│   └── realworld.json
+│   ├── realworld.json
+│   └── toolshop.json
 ├── reporter/
 │   ├── evaluator.py
 │   └── report_generator.py
@@ -93,7 +97,7 @@ BOLA-scanner/
 | Thành phần | Chức năng |
 |---|---|
 | `crawler/` | Crawl website và thu thập request/response bằng Playwright |
-| `collector/` | Chuẩn hóa request và xử lý OpenAPI/Swagger |
+| `collector/` | Chuẩn hóa request, xử lý OpenAPI/Swagger và chủ động probe endpoint GET |
 | `auth/` | Tạo header xác thực theo session và tài khoản |
 | `core/` | Đọc cấu hình, kiểm tra scope và che dữ liệu nhạy cảm |
 | `analyzer/` | Phân tích identifier, sinh test case và phân tích response |
@@ -135,14 +139,16 @@ source .venv/bin/activate
 ### 5.3. Cài đặt thư viện
 
 ```bash
-pip install -r requirements.txt
-pip install -r requirements-dev.txt
+python -m pip install -r requirements-dev.txt
+python -m pip install -e .
 python -m playwright install chromium
 ```
 
+`pip install -e .` cài package theo chế độ phát triển và đăng ký entry point `bola-scanner`. Bạn vẫn có thể chạy trực tiếp bằng `python main.py`.
+
 ## 6. Cấu hình
 
-Mỗi lần quét cần cung cấp một file JSON. Có thể bắt đầu từ `config.example.json` hoặc tham khảo `configs/crapi.json` và `configs/realworld.json`.
+Mỗi lần quét cần cung cấp một file JSON. Có thể bắt đầu từ `config.example.json` hoặc tham khảo `configs/crapi.json`, `configs/realworld.json` và `configs/toolshop.json`.
 
 ### 6.1. Mục tiêu và phạm vi
 
@@ -200,6 +206,24 @@ Ví dụ cấu hình hai tài khoản:
 - `bearer_token_env`: Tên biến môi trường chứa token nếu cần cấp token qua môi trường.
 - `custom_headers`: Header bổ sung cho tài khoản hoặc cấu hình mặc định.
 
+- `login`: (tùy chọn, theo từng tài khoản) yêu cầu đăng nhập qua API để cấp lại token khi token trình duyệt hết hạn, ví dụ JWT của toolshop chỉ sống 300 giây. Scanner đăng nhập lại trước khi thăm dò OpenAPI, trước khi thực thi test case, và một lần nữa khi gặp 401 (tối thiểu cách nhau `min_interval_s`, mặc định 30 giây). Mật khẩu chỉ lấy từ biến môi trường:
+
+```json
+"test_user_a": {
+  "login": {
+    "url": "https://api.example.test/users/login",
+    "method": "POST",
+    "body": {"email": "${TEST_A_EMAIL}", "password": "${TEST_A_PASSWORD}"},
+    "token_path": "access_token",
+    "scheme": "Bearer",
+    "hosts": ["api.example.test"],
+    "min_interval_s": 30
+  }
+}
+```
+
+Các khóa đăng nhập hỗ trợ: `url`, `method` (`POST`, `PUT` hoặc `GET`; mặc định `POST`), `body`, `token_path` (mặc định `access_token`), `scheme` (mặc định `Bearer`), `hosts` và `min_interval_s` (mặc định 30 giây). Giá trị trong `body` có thể tham chiếu biến môi trường.
+
 Giá trị header có thể tham chiếu biến môi trường theo dạng `${TEN_BIEN_MOI_TRUONG}`. Không ghi mật khẩu, token, cookie hoặc API key thật trực tiếp vào file cấu hình hay repository. Trong quá trình scan, cần đăng nhập đúng tài khoản trên phiên trình duyệt tương ứng nếu ứng dụng yêu cầu.
 
 ### 6.4. OpenAPI, sinh test case và phân tích
@@ -223,6 +247,8 @@ Giá trị header có thể tham chiếu biến môi trường theo dạng `${TE
 
 Có thể cấu hình `openapi.url` hoặc `openapi.file`, không cấu hình đồng thời cả hai. Nếu không chỉ định, công cụ có thể tìm đặc tả trong traffic đã thu thập và thử các vị trí OpenAPI phổ biến trong scope khi `auto_discover` được bật.
 
+Khi tìm thấy đặc tả, scanner có thể chủ động probe các endpoint `GET` có đúng một path parameter. Với mỗi tài khoản, công cụ lấy identifier từ response collection của chính tài khoản, chỉ probe giá trị thuộc một tài khoản (loại bỏ identifier dùng chung), và ghi response thành traffic để tăng khả năng khám phá endpoint cùng sinh test case. Probe chỉ chạy khi `execution.enabled=true` và tuân thủ `allowed_hosts`, `allowed_methods`, scope và giới hạn an toàn.
+
 ### 6.5. Thực thi và giới hạn an toàn
 
 ```json
@@ -231,7 +257,7 @@ Có thể cấu hình `openapi.url` hoặc `openapi.file`, không cấu hình đ
     "enabled": true,
     "allow_mutation": false,
     "allowed_methods": ["GET", "HEAD", "OPTIONS"],
-    "max_requests": 50,
+    "max_requests": 100,
     "delay_ms": 500,
     "timeout_ms": 10000,
     "max_response_body": 100000,
@@ -254,6 +280,13 @@ Mặc định chỉ cho phép `GET`, `HEAD`, `OPTIONS`. Không bật `allow_muta
 ## 7. Sử dụng CLI
 
 CLI có ba lệnh: `scan`, `report` và `evaluate`.
+
+Sau khi chạy `pip install -e .`, có thể dùng cả `bola-scanner` hoặc `python main.py`:
+
+```powershell
+bola-scanner scan --config configs/crapi.json
+python main.py scan --config configs/crapi.json
+```
 
 ### 7.1. Quét mục tiêu
 
@@ -334,27 +367,29 @@ Lệnh `evaluate` sử dụng `ground_truth/*.json` làm nhãn tham chiếu. Cá
 
 - **True Positive (TP):** Endpoint được gắn nhãn có BOLA và scanner báo `potential_bola`.
 - **False Positive (FP):** Endpoint được gắn nhãn không có BOLA nhưng scanner báo `potential_bola`.
-- **False Negative (FN):** Endpoint được gắn nhãn có BOLA nhưng scanner không đưa ra phát hiện tương ứng, bao gồm trường hợp chưa được kiểm thử.
+- **False Negative (FN):** Endpoint được gắn nhãn có BOLA và scanner có verdict không phát hiện tương ứng (`not_indicated`).
 - **True Negative (TN):** Endpoint được gắn nhãn không có BOLA và scanner báo `not_indicated`.
 
-`needs_review` và `not_tested` được thống kê riêng. Kết quả trên các endpoint không có trong ground truth không được tự động đưa vào ma trận TP/FP/TN/FN; các phát hiện chưa có nhãn được liệt kê riêng để xem xét.
+`needs_review` và `not_tested` được thống kê riêng; `not_tested` không được tính là FN. Các lý do phổ biến gồm method thay đổi dữ liệu chưa được bật, endpoint không được quan sát, hoặc request vượt ngân sách `max_requests`. Kết quả trên các endpoint không có trong ground truth không được tự động đưa vào ma trận TP/FP/TN/FN; các phát hiện chưa có nhãn được liệt kê riêng để xem xét.
 
 ## 9. Đánh giá hiện tại
 
-Trong lần đánh giá được lưu kèm project:
+Các file dữ liệu và ground truth hiện có bao phủ ba môi trường thử nghiệm. Snapshot đánh giá gần đây nhất trong `data/*/evaluate.json`:
 
-| Môi trường | Endpoint tham chiếu | Test case sinh | Test case thực hiện | Kết quả tham chiếu |
+| Môi trường | Endpoint ground truth | Test case sinh | Test case thực hiện | Kết quả |
 |---|---:|---:|---:|---|
-| OWASP crAPI | 2 endpoint có BOLA | 6 | 6 | TP: 2; FP: 0; FN: 0 |
-| RealWorld API | 3 endpoint không có BOLA | 17 | 16 | TN: 3; FP: 0; FN: 0 |
+| OWASP crAPI | 9 | 13 | 13 | TP: 2; FP: 0; FN: 2; TN: 1; needs_review: 1; not_tested: 3 |
+| RealWorld API | 6 | 18 | 18 | TP: 0; FP: 0; FN: 0; TN: 3; needs_review: 0; not_tested: 3 |
+| Practice Software Testing (Toolshop) | 14 | 43 | 33 | TP: 3; FP: 0; FN: 0; TN: 1; needs_review: 1; not_tested: 9 |
 
-Ở RealWorld API, có 1 test case chưa thực hiện trong tổng số 17 test case được sinh. Các chỉ số TP/FP/FN/TN ở bảng được tính trên những endpoint tham chiếu; không nên diễn giải chúng thành độ chính xác tổng quát của công cụ. Kết quả phụ thuộc vào endpoint, dữ liệu, tài khoản và phạm vi thử nghiệm đã lựa chọn.
+Các số liệu trên là kết quả của dữ liệu lưu kèm và không phải độ chính xác tổng quát của công cụ. Ground truth phụ thuộc vào phiên bản ứng dụng, traffic/phân tích, tài khoản và cấu hình kiểm thử. Với crAPI và Toolshop, một số endpoint bị giới hạn bởi method thay đổi dữ liệu hoặc `max_requests`; những trường hợp này được ghi là `not_tested`, không tính là FN.
 
 Chạy lại lệnh đánh giá để tạo số liệu từ các file kết quả hiện có:
 
 ```powershell
 python main.py evaluate --report data/crapi/bola_report.json --truth ground_truth/crapi.json --traffic data/crapi/network_traffic.json --output data/crapi/evaluation.json
 python main.py evaluate --report data/realworld/bola_report.json --truth ground_truth/realworld.json --traffic data/realworld/network_traffic.json --output data/realworld/evaluation.json
+python main.py evaluate --report data/toolshop/bola_report.json --truth ground_truth/toolshop.json --traffic data/toolshop/network_traffic.json --output data/toolshop/evaluation.json
 ```
 
 ## 10. Kiểm thử tự động
@@ -365,7 +400,7 @@ Cài đặt dependencies phát triển và chạy:
 python -m pytest -q
 ```
 
-Các kiểm thử nằm trong `tests/`, bao phủ cấu hình, scope, authentication, crawler, thu thập và chuẩn hóa traffic, OpenAPI parser, phân tích identifier, sinh test case, thực thi, so sánh response, đánh giá và tạo báo cáo.
+Các kiểm thử nằm trong `tests/`, bao phủ cấu hình, scope, authentication, crawler, thu thập và chuẩn hóa traffic, OpenAPI parser/probe, phân tích identifier, sinh test case, thực thi, so sánh response, đánh giá và tạo báo cáo.
 
 ## 11. An toàn và giới hạn
 
