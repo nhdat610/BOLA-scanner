@@ -119,7 +119,7 @@ BOLA-scanner/
 ### 5.2. Tải mã nguồn và tạo môi trường ảo
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/nhdat610/BOLA-scanner.git
 cd BOLA-scanner
 python -m venv .venv
 ```
