@@ -1,6 +1,16 @@
+import asyncio
+
+import httpx
 import pytest
 
-from auth.auth_manager import build_headers
+from auth import auth_manager
+from auth.auth_manager import (
+    build_headers,
+    login_is_due,
+    refresh_session,
+    refresh_sessions,
+    validate_login_settings,
+)
 
 AUTH = {"accounts": {"a": {}}}
 
@@ -60,13 +70,6 @@ def test_missing_environment_variable_is_an_error(monkeypatch):
 
 
 # --- token renewal -------------------------------------------------------------
-
-import asyncio
-
-import httpx
-
-from auth import auth_manager
-from auth.auth_manager import login_is_due, refresh_session, refresh_sessions, validate_login_settings
 
 LOGIN_CONFIG = {
     "target_url": "https://shop.example.test",

@@ -149,8 +149,12 @@ def run_report(output_dir, thresholds=None):
     analysis = load_json(output / "identifiers_and_test_cases.json")
     execution = load_json(output / "test_execution.json")
     response_analysis = analyze_responses(analysis["test_cases"], execution["results"], thresholds)
-    report = generate_report(response_analysis, meta={"generation_stats": analysis.get("stats")})
-    save_json(output / "bola_report.json", report)
+    report_path = output / "bola_report.json"
+    # Accounts and scan settings are only known at scan time: keep them from the previous report.
+    meta = load_json(report_path).get("coverage", {}) if report_path.is_file() else {}
+    meta["generation_stats"] = analysis.get("stats")
+    report = generate_report(response_analysis, meta=meta)
+    save_json(report_path, report)
     print_report(report)
     return report
 
