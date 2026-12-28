@@ -12,7 +12,7 @@ from pipeline import default_output_dir, run_evaluate, run_report, run_scan
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="bola-scanner",
-        description="Automatically test for indicators of BOLA/IDOR in authorized Web/API targets.",
+        description="Automatically test for indicators of BOLA in authorized Web/API targets.",
     )
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("-v", "--verbose", action="store_true")

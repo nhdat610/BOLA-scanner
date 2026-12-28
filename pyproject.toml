@@ -1,7 +1,7 @@
 [project]
 name = "bola-scanner"
 version = "0.1.0"
-description = "Scoped automated testing for indicators of BOLA/IDOR in Web APIs"
+description = "Scoped automated testing for indicators of BOLA in Web APIs"
 requires-python = ">=3.10"
 dependencies = [
   "playwright==1.57.0",

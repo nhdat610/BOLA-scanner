@@ -1,6 +1,6 @@
 # BOLA-scanner
 
-**BOLA-scanner** là công cụ dòng lệnh (CLI) viết bằng Python, hỗ trợ tự động hóa một phần quy trình kiểm thử nhằm phát hiện **dấu hiệu Broken Object Level Authorization (BOLA/IDOR)** trong các ứng dụng Web/API.
+**BOLA-scanner** là công cụ dòng lệnh (CLI) viết bằng Python, hỗ trợ tự động hóa một phần quy trình kiểm thử nhằm phát hiện **dấu hiệu Broken Object Level Authorization (BOLA)** trong các ứng dụng Web/API.
 
 Công cụ thực hiện khám phá endpoint trong phạm vi được cấu hình, thu thập HTTP traffic, phân tích vị trí có khả năng chứa object identifier, sinh và thực hiện test case kiểm thử chéo tài khoản, sau đó phân tích response và tạo báo cáo trên CLI/JSON.
 
@@ -325,7 +325,7 @@ python main.py evaluate `
   --report data/crapi/bola_report.json `
   --truth ground_truth/crapi.json `
   --traffic data/crapi/network_traffic.json `
-  --output data/crapi/evaluation.json
+  --output data/crapi/evaluate.json
 ```
 
 Trên macOS/Linux có thể viết lệnh trên một dòng hoặc dùng dấu `\` để xuống dòng. `--traffic` là tùy chọn; khi cung cấp, evaluator có thể phân biệt endpoint không được khám phá với endpoint đã khám phá nhưng chưa được kiểm thử/phát hiện.
@@ -349,7 +349,7 @@ Mặc định dữ liệu được lưu tại `data/<target-host>` hoặc thư m
 | `identifiers_and_test_cases.json` | Identifier được nhận diện, test case và thống kê sinh test case |
 | `test_execution.json` | Kết quả thực thi, response và trạng thái từng test case |
 | `bola_report.json` | Báo cáo phân tích dấu hiệu BOLA và bằng chứng |
-| `evaluation.json` | Kết quả đối chiếu báo cáo với ground truth; chỉ được tạo khi chạy `evaluate` với `--output` |
+| `evaluate.json` | Kết quả đối chiếu báo cáo với ground truth; chỉ được tạo khi chạy `evaluate` với `--output` |
 
 ### 8.1. Trạng thái trong báo cáo
 
@@ -370,26 +370,34 @@ Lệnh `evaluate` sử dụng `ground_truth/*.json` làm nhãn tham chiếu. Cá
 - **False Negative (FN):** Endpoint được gắn nhãn có BOLA và scanner có verdict không phát hiện tương ứng (`not_indicated`).
 - **True Negative (TN):** Endpoint được gắn nhãn không có BOLA và scanner báo `not_indicated`.
 
-`needs_review` và `not_tested` được thống kê riêng; `not_tested` không được tính là FN. Các lý do phổ biến gồm method thay đổi dữ liệu chưa được bật, endpoint không được quan sát, hoặc request vượt ngân sách `max_requests`. Kết quả trên các endpoint không có trong ground truth không được tự động đưa vào ma trận TP/FP/TN/FN; các phát hiện chưa có nhãn được liệt kê riêng để xem xét.
+`needs_review` và `not_tested` được thống kê riêng; `not_tested` không được tính là FN. Các lý do phổ biến gồm method thay đổi dữ liệu chưa được bật, endpoint không được quan sát, hoặc request vượt ngân sách `max_requests`. Kết quả trên các endpoint không có trong ground truth không được tự động đưa vào ma trận TP/FP/TN/FN; các phát hiện trên những endpoint này cần được xem trực tiếp trong `bola_report.json`.
 
 ## 9. Đánh giá hiện tại
 
 Các file dữ liệu và ground truth hiện có bao phủ ba môi trường thử nghiệm. Snapshot đánh giá gần đây nhất trong `data/*/evaluate.json`:
 
-| Môi trường | Endpoint ground truth | Test case sinh | Test case thực hiện | Kết quả |
-|---|---:|---:|---:|---|
-| OWASP crAPI | 9 | 13 | 13 | TP: 2; FP: 0; FN: 2; TN: 1; needs_review: 1; not_tested: 3 |
-| RealWorld API | 6 | 18 | 18 | TP: 0; FP: 0; FN: 0; TN: 3; needs_review: 0; not_tested: 3 |
-| Practice Software Testing (Toolshop) | 14 | 43 | 33 | TP: 3; FP: 0; FN: 0; TN: 1; needs_review: 1; not_tested: 9 |
+| Môi trường | Endpoint ground truth | Test case sinh | Test case thực hiện | TP | FP | FN | TN | needs_review | not_tested |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| OWASP crAPI | 8 | 17 | 17 | 2 | 0 | 2 | 2 | 1 | 1 |
+| RealWorld API | 6 | 10 | 10 | 0 | 0 | 0 | 3 | 0 | 3 |
+| Practice Software Testing (Toolshop) | 14 | 31 | 29 | 3 | 0 | 0 | 1 | 1 | 9 |
+| **Tổng** | **28** | **58** | **56** | **5** | **0** | **2** | **6** | **2** | **13** |
 
-Các số liệu trên là kết quả của dữ liệu lưu kèm và không phải độ chính xác tổng quát của công cụ. Ground truth phụ thuộc vào phiên bản ứng dụng, traffic/phân tích, tài khoản và cấu hình kiểm thử. Với crAPI và Toolshop, một số endpoint bị giới hạn bởi method thay đổi dữ liệu hoặc `max_requests`; những trường hợp này được ghi là `not_tested`, không tính là FN.
+Cách đọc kết quả:
+
+- Ground truth có 10 endpoint được gắn nhãn có BOLA. Scanner phát hiện 5, bỏ sót 2 và chưa kiểm thử 3 (các method thay đổi dữ liệu trên Toolshop).
+- Hai FN đều thuộc crAPI (`GET /workshop/api/shop/orders/{order_id}` và `GET /workshop/api/merchant/service_requests/{vin}`): dữ liệu đọc được cả khi không đăng nhập nên scanner coi là công khai.
+- Trong 13 trường hợp `not_tested`, 12 là do method thay đổi dữ liệu và 1 do endpoint không xuất hiện trong traffic (`GET /users/{userId}` của Toolshop).
+- `configs/crapi.json` bật `allow_mutation`; `configs/realworld.json` và `configs/toolshop.json` dùng mặc định chỉ đọc.
+
+Các số liệu trên là kết quả của dữ liệu lưu kèm và không phải độ chính xác tổng quát của công cụ. Ground truth phụ thuộc vào phiên bản ứng dụng, traffic/phân tích, tài khoản và cấu hình kiểm thử.
 
 Chạy lại lệnh đánh giá để tạo số liệu từ các file kết quả hiện có:
 
 ```powershell
-python main.py evaluate --report data/crapi/bola_report.json --truth ground_truth/crapi.json --traffic data/crapi/network_traffic.json --output data/crapi/evaluation.json
-python main.py evaluate --report data/realworld/bola_report.json --truth ground_truth/realworld.json --traffic data/realworld/network_traffic.json --output data/realworld/evaluation.json
-python main.py evaluate --report data/toolshop/bola_report.json --truth ground_truth/toolshop.json --traffic data/toolshop/network_traffic.json --output data/toolshop/evaluation.json
+python main.py evaluate --report data/crapi/bola_report.json --truth ground_truth/crapi.json --traffic data/crapi/network_traffic.json --output data/crapi/evaluate.json
+python main.py evaluate --report data/realworld/bola_report.json --truth ground_truth/realworld.json --traffic data/realworld/network_traffic.json --output data/realworld/evaluate.json
+python main.py evaluate --report data/toolshop/bola_report.json --truth ground_truth/toolshop.json --traffic data/toolshop/network_traffic.json --output data/toolshop/evaluate.json
 ```
 
 ## 10. Kiểm thử tự động
@@ -420,6 +428,8 @@ Một số giới hạn hiện tại:
 - Nhận diện identifier dựa trên quy tắc và dữ liệu quan sát được, do đó có thể bỏ sót các dạng identifier không phổ biến.
 - So sánh response có thể gặp khác biệt do dữ liệu công khai, dữ liệu thay đổi theo thời gian hoặc nội dung cá nhân hóa.
 - Ground truth chỉ bao phủ các endpoint được khai báo và xác minh thủ công; kết quả đánh giá không đại diện cho mọi endpoint hay mọi ứng dụng.
+- Object đọc được mà không cần đăng nhập được coi là công khai, nên BOLA kèm thiếu xác thực bị bỏ sót.
+- Nếu endpoint trả cùng một response chung chung (ví dụ chỉ có thông báo trạng thái) cho chủ sở hữu và tài khoản khác, scanner vẫn có thể báo `potential_bola` mức `high` dù response không chứa dữ liệu của object.
 - `potential_bola` là dấu hiệu cần xác minh thủ công, không phải kết luận chắc chắn về lỗ hổng.
 
 ## 12. Hướng phát triển
@@ -432,4 +442,4 @@ Một số giới hạn hiện tại:
 
 ---
 
-**BOLA-scanner** — Python CLI for automated testing of BOLA/IDOR indicators in authorized Web/API environments.
+**BOLA-scanner** — Python CLI for automated testing of BOLA indicators in authorized Web/API environments.
