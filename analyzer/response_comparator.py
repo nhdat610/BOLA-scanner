@@ -7,6 +7,21 @@ from core.config import DEFAULTS
 from core.redaction import REDACTED
 
 
+# Only these statuses show that access was refused. Anything else that is not a
+# success (rate limit, server error, redirect, bad request ...) proves nothing.
+DENIED_STATUSES = frozenset({401, 403, 404, 410})
+
+# Top-level fields that describe the response rather than an object.
+_ENVELOPE_KEYS = frozenset(
+    {
+        "status", "message", "success", "ok", "code", "statuscode", "total", "count",
+        "page", "pages", "limit", "offset", "perpage", "currentpage", "lastpage",
+        "from", "to", "next", "previous", "nextoffset", "previousoffset",
+    }
+)
+_PAGINATION_KEYS = frozenset({"meta", "pagination", "links"})
+
+
 def is_success_status(status):
     """Check whether an HTTP status code indicates success."""
     return isinstance(status, int) and 200 <= status < 300
@@ -148,6 +163,35 @@ def looks_like_error_body(body):
     return isinstance(code, int) and code in (401, 403, 404)
 
 
+def has_object_data(response):
+    """False when a response carries nothing that could belong to one object.
+
+    Empty lists and objects, bare status messages and pagination counters look
+    the same for every account, so matching them says nothing about ownership.
+    """
+    body = response.get("body")
+    if body is None:
+        # A file download (PDF, image ...) is not parsed; an unparsed JSON body is no evidence.
+        content_type = str((response.get("headers") or {}).get("content-type", "")).lower()
+        return "json" not in content_type and int(response.get("body_size") or 0) > 0
+
+    if isinstance(body, dict):
+        kept = {}
+        for key, value in body.items():
+            name = str(key).replace("_", "").lower()
+            if name in _PAGINATION_KEYS:
+                continue
+            if name in _ENVELOPE_KEYS and not isinstance(value, (dict, list)):
+                continue
+            kept[key] = value
+        body = kept
+
+    return any(
+        value is not None and value != "" and not isinstance(value, bool)
+        for value in flatten_json(body).values()
+    )
+
+
 def body_similarity(body_a, body_b):
     """Share of identical (path, value) pairs between two JSON bodies.
 
@@ -255,11 +299,19 @@ def _classify(execution_result, test_case, identifier_found, same_threshold, par
             details,
         )
 
-    if not is_success_status(status):
+    if status in DENIED_STATUSES:
         return (
             "not_indicated",
             None,
             f"Access was refused or the object was not found (HTTP {status}).",
+            details,
+        )
+
+    if not is_success_status(status):
+        return (
+            "needs_review",
+            None,
+            f"Inconclusive response (HTTP {status}): neither data nor a clear refusal.",
             details,
         )
 
@@ -316,6 +368,15 @@ def _classify(execution_result, test_case, identifier_found, same_threshold, par
 
     similarity = response_similarity(response, owner)
     details["owner_similarity"] = similarity
+
+    if not identifier_found and not has_object_data(response):
+        return (
+            "needs_review",
+            None,
+            "The response is empty or only reports a status, so it cannot show "
+            "that another account's object was exposed.",
+            details,
+        )
 
     if similarity is not None and similarity >= same_threshold:
         return (

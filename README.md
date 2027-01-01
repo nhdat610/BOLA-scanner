@@ -39,7 +39,7 @@ Công cụ thực hiện khám phá endpoint trong phạm vi được cấu hìn
 ## 3. Quy trình hoạt động
 
 1. Đọc cấu hình mục tiêu, host được phép và giới hạn crawl/kiểm thử.
-2. Khởi tạo phiên trình duyệt cho từng tài khoản được cấu hình; người dùng đăng nhập và thao tác trên trình duyệt khi cần.
+2. Khởi tạo phiên trình duyệt cho từng tài khoản được cấu hình; người dùng đăng nhập, sau đó nhấn Enter tại dòng lệnh để bắt đầu crawl.
 3. Crawl các liên kết trong phạm vi và thu thập HTTP request/response.
 4. Chuẩn hóa, loại bỏ request trùng; đọc hoặc tự tìm đặc tả OpenAPI/Swagger nếu có.
 5. Phân tích request để nhận diện vị trí có khả năng chứa identifier.
@@ -103,7 +103,7 @@ BOLA-scanner/
 | `analyzer/` | Phân tích identifier, sinh test case và phân tích response |
 | `executor/` | Kiểm tra điều kiện an toàn và thực thi test case bằng HTTPX |
 | `reporter/` | Tạo báo cáo và đánh giá so với ground truth |
-| `ground_truth/` | Danh sách endpoint và nhãn BOLA tham chiếu được xác minh thủ công |
+| `ground_truth/` | Endpoint và nhãn BOLA tham chiếu, lập từ mã nguồn/đặc tả của hệ thống thử nghiệm |
 | `data/` | Dữ liệu traffic, test case, kết quả thực thi, báo cáo và kết quả đánh giá |
 | `tests/` | Các kiểm thử tự động cho những thành phần của project |
 
@@ -224,6 +224,15 @@ Ví dụ cấu hình hai tài khoản:
 
 Các khóa đăng nhập hỗ trợ: `url`, `method` (`POST`, `PUT` hoặc `GET`; mặc định `POST`), `body`, `token_path` (mặc định `access_token`), `scheme` (mặc định `Bearer`), `hosts` và `min_interval_s` (mặc định 30 giây). Giá trị trong `body` có thể tham chiếu biến môi trường.
 
+`configs/toolshop.json` dùng cơ chế này, nên cần đặt bốn biến môi trường trước khi quét:
+
+```powershell
+$env:TOOLSHOP_A_EMAIL = "..."
+$env:TOOLSHOP_A_PASSWORD = "..."
+$env:TOOLSHOP_B_EMAIL = "..."
+$env:TOOLSHOP_B_PASSWORD = "..."
+```
+
 Giá trị header có thể tham chiếu biến môi trường theo dạng `${TEN_BIEN_MOI_TRUONG}`. Không ghi mật khẩu, token, cookie hoặc API key thật trực tiếp vào file cấu hình hay repository. Trong quá trình scan, cần đăng nhập đúng tài khoản trên phiên trình duyệt tương ứng nếu ứng dụng yêu cầu.
 
 ### 6.4. OpenAPI, sinh test case và phân tích
@@ -275,7 +284,9 @@ Khi tìm thấy đặc tả, scanner có thể chủ động probe các endpoint
 - `max_response_body`: Giới hạn kích thước response body lưu lại.
 - `controls`: Bật request đối chứng bằng tài khoản sở hữu object và request ẩn danh khi phù hợp.
 
-Mặc định chỉ cho phép `GET`, `HEAD`, `OPTIONS`. Không bật `allow_mutation` hoặc thêm method có khả năng thay đổi dữ liệu nếu chưa có sự cho phép rõ ràng và môi trường kiểm thử phù hợp.
+Request chứa giá trị đã bị che (`[REDACTED]`) trong URL hoặc body sẽ không được gửi và được ghi `not_tested`, vì server sẽ từ chối giá trị giả và kết quả dễ bị hiểu nhầm là an toàn.
+
+Cả ba file trong `configs/` đều chỉ đọc. Mặc định chỉ cho phép `GET`, `HEAD`, `OPTIONS`. Không bật `allow_mutation` hoặc thêm method có khả năng thay đổi dữ liệu nếu chưa có sự cho phép rõ ràng và môi trường kiểm thử phù hợp.
 
 ## 7. Sử dụng CLI
 
@@ -306,7 +317,7 @@ Hoặc ghi đè URL mục tiêu (host vẫn phải thuộc `allowed_hosts`):
 python main.py scan --config configs/crapi.json --target http://localhost:8888
 ```
 
-Khi chạy, công cụ khởi tạo phiên trình duyệt cho từng tài khoản. Người kiểm thử cần đăng nhập và thao tác trên trình duyệt để tạo traffic phù hợp. Sau đó pipeline tự động phân tích, sinh test case, thực thi các request đủ điều kiện và tạo báo cáo.
+Khi chạy, công cụ khởi tạo phiên trình duyệt cho từng tài khoản. Người kiểm thử đăng nhập đúng tài khoản trên trình duyệt rồi nhấn Enter để công cụ bắt đầu crawl. Sau đó pipeline tự động phân tích, sinh test case, thực thi các request đủ điều kiện và tạo báo cáo.
 
 ### 7.2. Tạo lại báo cáo từ dữ liệu đã lưu
 
@@ -318,7 +329,7 @@ python main.py report --config configs/crapi.json --output-dir data/crapi
 
 ### 7.3. Đánh giá với ground truth
 
-Lệnh `evaluate` so sánh báo cáo scanner với danh sách endpoint tham chiếu được xác minh thủ công:
+Lệnh `evaluate` so sánh báo cáo scanner với danh sách endpoint tham chiếu trong `ground_truth/`:
 
 ```powershell
 python main.py evaluate `
@@ -356,8 +367,8 @@ Mặc định dữ liệu được lưu tại `data/<target-host>` hoặc thư m
 | Trạng thái | Ý nghĩa |
 |---|---|
 | `potential_bola` | Có dấu hiệu truy cập được object thuộc tài khoản khác theo các tiêu chí phân tích hiện tại |
-| `needs_review` | Có kết quả cần kiểm tra thêm, chưa đủ cơ sở để phân loại |
-| `not_indicated` | Chưa quan sát thấy dấu hiệu BOLA theo các tiêu chí hiện tại |
+| `needs_review` | Chưa đủ cơ sở để phân loại: response rỗng hoặc chỉ có trạng thái; mã trạng thái không phải thành công cũng không phải từ chối rõ ràng (ví dụ 302, 400, 429, 5xx); hoặc dữ liệu khác với của chủ sở hữu |
+| `not_indicated` | Chưa quan sát thấy dấu hiệu BOLA, ví dụ bị từ chối (401, 403, 404, 410) hoặc dữ liệu công khai |
 
 Các trạng thái này hỗ trợ sàng lọc. Cần xem xét request, response, ngữ cảnh tài khoản và bằng chứng trước khi kết luận.
 
@@ -374,31 +385,62 @@ Lệnh `evaluate` sử dụng `ground_truth/*.json` làm nhãn tham chiếu. Cá
 
 ## 9. Đánh giá hiện tại
 
-Các file dữ liệu và ground truth hiện có bao phủ ba môi trường thử nghiệm. Snapshot đánh giá gần đây nhất trong `data/*/evaluate.json`:
+### 9.1. Ground truth
 
-| Môi trường | Endpoint ground truth | Test case sinh | Test case thực hiện | TP | FP | FN | TN | needs_review | not_tested |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| OWASP crAPI | 8 | 17 | 17 | 2 | 0 | 2 | 2 | 1 | 1 |
-| RealWorld API | 6 | 10 | 10 | 0 | 0 | 0 | 3 | 0 | 3 |
-| Practice Software Testing (Toolshop) | 14 | 31 | 29 | 3 | 0 | 0 | 1 | 1 | 9 |
-| **Tổng** | **28** | **58** | **56** | **5** | **0** | **2** | **6** | **2** | **13** |
+Ground truth trong `ground_truth/*.json` được lập từ mã nguồn hoặc đặc tả của hệ thống thử nghiệm, độc lập với kết quả của scanner. Mỗi bản ghi gồm method, endpoint, nhãn `bola` và nguồn xác minh.
 
-Cách đọc kết quả:
+- Đây là tập endpoint chọn lọc, không phải toàn bộ API. Tập gồm các thao tác đọc và một số thao tác ghi (`PUT`, `DELETE`) nhận object identifier; không gồm endpoint chỉ quản trị viên xem được.
+- `bola=true` khi client không có đặc quyền (hoặc ẩn danh) truy cập được object của người khác và object đó không công khai theo thiết kế; `bola=false` khi server kiểm tra quyền sở hữu hoặc object công khai.
 
-- Ground truth có 10 endpoint được gắn nhãn có BOLA. Scanner phát hiện 5, bỏ sót 2 và chưa kiểm thử 3 (các method thay đổi dữ liệu trên Toolshop).
-- Hai FN đều thuộc crAPI (`GET /workshop/api/shop/orders/{order_id}` và `GET /workshop/api/merchant/service_requests/{vin}`): dữ liệu đọc được cả khi không đăng nhập nên scanner coi là công khai.
-- Trong 13 trường hợp `not_tested`, 12 là do method thay đổi dữ liệu và 1 do endpoint không xuất hiện trong traffic (`GET /users/{userId}` của Toolshop).
-- `configs/crapi.json` bật `allow_mutation`; `configs/realworld.json` và `configs/toolshop.json` dùng mặc định chỉ đọc.
+| Môi trường | Revision | Endpoint | Có BOLA | Không BOLA |
+|---|---|---:|---:|---:|
+| [OWASP crAPI](https://github.com/OWASP/crAPI) | `4f7d4cb` | 9 | 6 | 3 |
+| [RealWorld](https://github.com/realworld-apps/realworld) | `4248dbe` (đặc tả) | 5 | 0 | 5 |
+| [Toolshop](https://github.com/testsmith-io/practice-software-testing) | `c78f7ed6` | 9 | 3 | 6 |
+| **Tổng** | | **23** | **9** | **14** |
 
-Các số liệu trên là kết quả của dữ liệu lưu kèm và không phải độ chính xác tổng quát của công cụ. Ground truth phụ thuộc vào phiên bản ứng dụng, traffic/phân tích, tài khoản và cấu hình kiểm thử.
+Lưu ý khi sử dụng nhãn:
 
-Chạy lại lệnh đánh giá để tạo số liệu từ các file kết quả hiện có:
+- **Toolshop phụ thuộc phiên bản.** Commit `ac40b810` (22/12/2026) đã thêm kiểm tra chủ sở hữu cho `download-pdf` và `download-pdf-status`. Revision `c78f7ed6` (ngay trước bản vá) được chọn vì instance công khai vẫn chưa có kiểm tra này: hai nhãn đã được xác nhận thủ công bằng hai tài khoản ngày 31/12/2026. Nếu instance được vá thì hai nhãn này phải chuyển thành `false`.
+- **RealWorld** công khai theo đặc tả, nhưng bản demo `api.realworld.show` cách ly các tài khoản với nhau (trả 404). Môi trường này chỉ đóng vai trò trường hợp không có BOLA.
+- **crAPI** cần được chạy từ đúng revision trên.
+
+### 9.2. Kết quả
+
+Số liệu lấy từ lần quét ngày 31/12/2026 với các file trong `configs/` (chỉ đọc):
+
+| Môi trường | Test case sinh | Test case thực hiện | TP | FP | FN | TN | needs_review | not_tested |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| OWASP crAPI | 19 | 15 | 2 | 0 | 2 | 1 | 1 | 3 |
+| RealWorld | 9 | 9 | 0 | 0 | 0 | 3 | 0 | 2 |
+| Toolshop | 56 | 33 | 2 | 0 | 0 | 2 | 2 | 3 |
+| **Tổng** | **84** | **57** | **4** | **0** | **2** | **6** | **3** | **8** |
+
+Cột test case tính trên toàn bộ lần quét; các cột còn lại tính trên 23 endpoint ground truth.
+
+Trên 12 endpoint có kết luận: **Precision 100%**, **Recall 66,67%** (4/6), **F1 80%**.
+
+Trong 9 endpoint có BOLA:
+
+- **Phát hiện đúng (4):** vị trí xe và báo cáo thợ máy (crAPI); favorites và `download-pdf` (Toolshop).
+- **Bỏ sót (2):** `shop/orders/{order_id}` và `merchant/service_requests/{vin}` (crAPI). Dữ liệu đọc được cả khi không đăng nhập nên scanner coi là công khai.
+- **Cần xem lại (1):** `download-pdf-status` (Toolshop), response chỉ có trạng thái.
+- **Chưa kiểm thử (2):** `service_request/{id}` và `service_request/{id}/comment` (crAPI), không xuất hiện trong traffic.
+
+Trong 8 trường hợp `not_tested`, 5 là thao tác ghi và 3 là `GET` không xuất hiện trong traffic.
+
+Số test case không chạy trong toàn bộ lần quét: 4 trên crAPI do method `POST`/`PUT` không được phép, 23 trên Toolshop do hết ngân sách `max_requests=100` (mỗi test case tốn tối đa 3 request). Các endpoint bị cắt trên Toolshop vẫn có test case khác được thực thi.
+
+Giới hạn của số liệu: tập endpoint nhỏ và công cụ được chỉnh sửa trong quá trình thử trên chính ba hệ thống này, nên không phải độ chính xác tổng quát.
+
+Thư mục `data/` nằm trong `.gitignore`, nên bản clone từ Git không có dữ liệu quét. Khi đã có dữ liệu (sau khi `scan`), có thể tính lại báo cáo và số liệu mà không gửi request:
 
 ```powershell
+python main.py report --config configs/crapi.json --output-dir data/crapi
 python main.py evaluate --report data/crapi/bola_report.json --truth ground_truth/crapi.json --traffic data/crapi/network_traffic.json --output data/crapi/evaluate.json
-python main.py evaluate --report data/realworld/bola_report.json --truth ground_truth/realworld.json --traffic data/realworld/network_traffic.json --output data/realworld/evaluate.json
-python main.py evaluate --report data/toolshop/bola_report.json --truth ground_truth/toolshop.json --traffic data/toolshop/network_traffic.json --output data/toolshop/evaluate.json
 ```
+
+Với `realworld` và `toolshop`, đổi tên file cấu hình, thư mục và ground truth tương ứng.
 
 ## 10. Kiểm thử tự động
 
@@ -427,9 +469,10 @@ Một số giới hạn hiện tại:
 - Các luồng xác thực hoặc thao tác đặc thù có thể cần người kiểm thử thực hiện thủ công trên trình duyệt.
 - Nhận diện identifier dựa trên quy tắc và dữ liệu quan sát được, do đó có thể bỏ sót các dạng identifier không phổ biến.
 - So sánh response có thể gặp khác biệt do dữ liệu công khai, dữ liệu thay đổi theo thời gian hoặc nội dung cá nhân hóa.
-- Ground truth chỉ bao phủ các endpoint được khai báo và xác minh thủ công; kết quả đánh giá không đại diện cho mọi endpoint hay mọi ứng dụng.
+- Ground truth là tập endpoint chọn lọc; các thao tác ghi trong đó chưa được kiểm thử, nên kết quả đánh giá không đại diện cho mọi endpoint hay mọi ứng dụng.
+- Ngân sách `max_requests` có thể khiến một phần test case không được chạy; tăng giá trị này nếu ứng dụng có nhiều object.
 - Object đọc được mà không cần đăng nhập được coi là công khai, nên BOLA kèm thiếu xác thực bị bỏ sót.
-- Nếu endpoint trả cùng một response chung chung (ví dụ chỉ có thông báo trạng thái) cho chủ sở hữu và tài khoản khác, scanner vẫn có thể báo `potential_bola` mức `high` dù response không chứa dữ liệu của object.
+- Response rỗng hoặc chỉ có trạng thái được xếp `needs_review`, nên BOLA chỉ làm lộ trạng thái của object cần được xác minh thủ công.
 - `potential_bola` là dấu hiệu cần xác minh thủ công, không phải kết luận chắc chắn về lỗ hổng.
 
 ## 12. Hướng phát triển

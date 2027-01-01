@@ -2,14 +2,16 @@
 
 import asyncio
 import hashlib
+import json
 import logging
 import time
+from urllib.parse import unquote
 
 import httpx
 
 from auth.auth_manager import build_headers, login_is_due, refresh_session
 from core.config import SAFE_METHODS, section
-from core.redaction import clean_headers, sanitize_response_body
+from core.redaction import REDACTED, clean_headers, sanitize_response_body
 from core.scope import Scope
 
 logger = logging.getLogger(__name__)
@@ -44,6 +46,10 @@ def validate_test_case(test_case, config):
         return False, "Potentially modifying request blocked."
     if method in {"GET", "HEAD"} and request.get("body") is not None:
         return False, f"Request body is not allowed for {method}."
+    # Secrets are removed when traffic is captured. Sending the placeholder instead of
+    # the real value would be rejected by the server and look like an access refusal.
+    if REDACTED in unquote(url) or REDACTED in json.dumps(request.get("body"), default=str):
+        return False, "Request contains redacted values and cannot be replayed faithfully."
     return True, None
 
 
