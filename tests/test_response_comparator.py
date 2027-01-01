@@ -1,3 +1,5 @@
+import pytest
+
 from analyzer.response_comparator import (
     is_success_status,
     flatten_json,
@@ -169,3 +171,58 @@ def test_identical_raw_bodies_are_fully_similar_even_when_redacted():
     first = {"body": body, "body_sha256": "abc"}
     assert response_similarity(first, {"body": body, "body_sha256": "abc"}) == 1.0
     assert response_similarity(first, {"body": body, "body_sha256": "def"}) == 0.0
+
+
+def _verdict(status, body, owner_body=None):
+    execution = {
+        "executed": True,
+        "status": "completed",
+        "controls_run": True,
+        "response": {"status": status, "body": body},
+        "owner_response": {"status": 200, "body": body if owner_body is None else owner_body},
+        "anonymous_response": {"status": 401, "body": None},
+    }
+    case = {"source_account": "a", "object_owner_account": "b", "replacement_value": "42"}
+    return analyze_execution_result(execution, case)["classification"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [[], {}, {"data": [], "total": 0}, {"status": "COMPLETED"}, {"data": [], "meta": {"page": 1}}],
+)
+def test_identical_empty_or_status_only_bodies_need_review(body):
+    assert _verdict(200, body) == "needs_review"
+
+
+def test_identical_object_data_is_still_flagged():
+    assert _verdict(200, {"code": 200, "data": {"id": 42}}) == "potential_bola"
+
+
+@pytest.mark.parametrize("status", [302, 400, 429, 500, 502, 503])
+def test_inconclusive_status_is_not_counted_as_safe(status):
+    assert _verdict(status, None) == "needs_review"
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 410])
+def test_refusal_status_is_not_indicated(status):
+    assert _verdict(status, None) == "not_indicated"
+
+
+def test_identical_file_download_is_flagged():
+    response = {
+        "status": 200,
+        "body": None,
+        "body_size": 10,
+        "body_sha256": "abc",
+        "headers": {"content-type": "application/pdf"},
+    }
+    execution = {
+        "executed": True,
+        "status": "completed",
+        "controls_run": True,
+        "response": response,
+        "owner_response": response,
+        "anonymous_response": {"status": 401, "body": None},
+    }
+    case = {"source_account": "a", "object_owner_account": "b", "replacement_value": "42"}
+    assert analyze_execution_result(execution, case)["classification"] == "potential_bola"

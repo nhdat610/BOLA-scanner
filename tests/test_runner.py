@@ -213,3 +213,21 @@ def test_failed_login_leaves_the_401_in_place(monkeypatch):
     assert logins == ["a"]
     assert sent == ["Bearer old"]
     assert results[0]["response"]["status"] == 401
+
+
+def test_redacted_values_are_never_replayed():
+    config = {
+        **CONFIG,
+        "execution": {
+            "enabled": True,
+            "allow_mutation": True,
+            "allowed_methods": ["GET", "POST"],
+        },
+    }
+    for case in (
+        make_test_case("POST", body={"email": "[REDACTED]"}),
+        make_test_case(url="http://localhost:8888/api/users?email=%5BREDACTED%5D"),
+    ):
+        valid, reason = validate_test_case(case, config)
+        assert not valid
+        assert "redacted" in reason

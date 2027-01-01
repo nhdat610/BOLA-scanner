@@ -9,8 +9,8 @@
   },
   "execution": {
     "enabled": true,
-    "allow_mutation": true,
-    "allowed_methods": ["GET", "HEAD", "OPTIONS", "POST", "PUT", "DELETE", "PATCH"],
+    "allow_mutation": false,
+    "allowed_methods": ["GET", "HEAD", "OPTIONS"],
     "max_requests": 100,
     "delay_ms": 1000,
     "controls": true
